@@ -1,3 +1,5 @@
+import os
+import logging
 import telebot
 from telebot import types
 import sqlite3
@@ -9,6 +11,14 @@ import re
 from datetime import datetime, timezone, timedelta, date
 import random
 from functools import lru_cache
+
+# ── Логирование ──────────────────────────────────────────
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    handlers=[logging.StreamHandler()]
+)
+logger = logging.getLogger(__name__)
 
 DB_PATH = "weight_tracker.db"
 
@@ -23,7 +33,7 @@ SAMARA_TZ = timezone(timedelta(hours=4))
 def now_samara():
     return datetime.now(SAMARA_TZ)
 
-TOKEN = "8844022654:AAFZt7DXdHWoORHlGrFSi0rMyX7BUYBzUR8"
+TOKEN = os.environ.get("BOT_TOKEN", "8844022654:AAFZt7DXdHWoORHlGrFSi0rMyX7BUYBzUR8")
 bot = telebot.TeleBot(TOKEN)
 
 # ─────────────────────────────────────────
@@ -876,10 +886,22 @@ def build_product_card(name, profile=None):
 
 def get_db():
     """Возвращает соединение с БД (хелпер для новых функций)."""
-    return sqlite3.connect("weight_tracker.db")
+    return sqlite3.connect(DB_PATH)
+
+def send_long(cid, text, parse_mode="Markdown", reply_markup=None, max_len=3800):
+    """Отправляет сообщение, разбивая на части если длиннее лимита Telegram."""
+    if not text:
+        return
+    if len(text) <= max_len:
+        bot.send_message(cid, text, parse_mode=parse_mode, reply_markup=reply_markup)
+        return
+    chunks = [text[i:i+max_len] for i in range(0, len(text), max_len)]
+    for i, chunk in enumerate(chunks):
+        bot.send_message(cid, chunk, parse_mode=parse_mode,
+                         reply_markup=reply_markup if i == len(chunks) - 1 else None)
 
 def init_db():
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('''CREATE TABLE IF NOT EXISTS weights (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
@@ -1219,7 +1241,7 @@ def get_profile(uid):
         cached, ts = _profile_cache[uid]
         if now_ts - ts < _CACHE_TTL:
             return cached
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     row = conn.execute("SELECT * FROM user_profile WHERE user_id=?", (uid,)).fetchone()
     conn.close()
     if not row: return None
@@ -1237,7 +1259,7 @@ def get_profile(uid):
     return d
 
 def save_profile(uid, **kw):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     ex = conn.execute("SELECT user_id FROM user_profile WHERE user_id=?", (uid,)).fetchone()
     if ex:
         sets = ", ".join(f"{k}=?" for k in kw)
@@ -1252,19 +1274,19 @@ def save_profile(uid, **kw):
         del _profile_cache[uid]
 
 def get_all_users():
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute("SELECT user_id FROM user_profile").fetchall()
     conn.close()
     return [r[0] for r in rows]
 
 def add_weight(uid, w):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute("INSERT INTO weights (user_id,weight_value,date) VALUES (?,?,?)",
                  (uid, w, now_samara().strftime("%Y-%m-%d %H:%M")))
     conn.commit(); conn.close()
 
 def get_weights(uid, limit=None):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     if limit:
         rows = conn.execute(
             "SELECT weight_value,date FROM weights WHERE user_id=? ORDER BY id DESC LIMIT ?",
@@ -1276,7 +1298,7 @@ def get_weights(uid, limit=None):
     return rows
 
 def get_weights_last_n_days(uid, days=14):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute(
         "SELECT weight_value,date FROM weights WHERE user_id=? ORDER BY id DESC LIMIT ?",
         (uid, days)).fetchall()
@@ -1284,13 +1306,13 @@ def get_weights_last_n_days(uid, days=14):
     return list(reversed(rows))
 
 def add_steps(uid, s):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute("INSERT INTO steps (user_id,step_count,date) VALUES (?,?,?)",
                  (uid, s, now_samara().strftime("%Y-%m-%d %H:%M")))
     conn.commit(); conn.close()
 
 def get_steps(uid, limit=14):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute("SELECT step_count,date FROM steps WHERE user_id=? ORDER BY id DESC LIMIT ?",
                         (uid, limit)).fetchall()
     conn.close()
@@ -1298,7 +1320,7 @@ def get_steps(uid, limit=14):
 
 def add_water(uid, glasses):
     today = now_samara().strftime("%Y-%m-%d")
-    conn  = sqlite3.connect("weight_tracker.db")
+    conn  = sqlite3.connect(DB_PATH)
     ex = conn.execute("SELECT id,glasses FROM water WHERE user_id=? AND date=?", (uid, today)).fetchone()
     if ex:
         conn.execute("UPDATE water SET glasses=? WHERE id=?", (ex[1]+glasses, ex[0]))
@@ -1308,19 +1330,19 @@ def add_water(uid, glasses):
 
 def get_water_today(uid):
     today = now_samara().strftime("%Y-%m-%d")
-    conn  = sqlite3.connect("weight_tracker.db")
+    conn  = sqlite3.connect(DB_PATH)
     row   = conn.execute("SELECT glasses FROM water WHERE user_id=? AND date=?", (uid, today)).fetchone()
     conn.close()
     return row[0] if row else 0
 
 def log_workout(uid, wtype, fatigue=0):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute("INSERT INTO workouts (user_id,workout_type,fatigue_after,date) VALUES (?,?,?,?)",
                  (uid, wtype, fatigue, now_samara().strftime("%Y-%m-%d %H:%M")))
     conn.commit(); conn.close()
 
 def get_last_workout(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     row = conn.execute("SELECT workout_type,fatigue_after,date FROM workouts WHERE user_id=? ORDER BY id DESC LIMIT 1",
                        (uid,)).fetchone()
     conn.close()
@@ -1331,7 +1353,7 @@ def get_last_workout(uid):
 # ─────────────────────────────────────────
 
 def log_sleep(uid, sleep_time, wake_time, duration, quality):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute(
         "INSERT INTO sleep (user_id,sleep_time,wake_time,duration_hours,quality,date) VALUES (?,?,?,?,?,?)",
         (uid, sleep_time, wake_time, duration, quality, now_samara().strftime("%Y-%m-%d"))
@@ -1339,7 +1361,7 @@ def log_sleep(uid, sleep_time, wake_time, duration, quality):
     conn.commit(); conn.close()
 
 def get_sleep_history(uid, limit=7):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute(
         "SELECT sleep_time,wake_time,duration_hours,quality,date FROM sleep "
         "WHERE user_id=? ORDER BY id DESC LIMIT ?", (uid, limit)
@@ -1348,7 +1370,7 @@ def get_sleep_history(uid, limit=7):
     return list(reversed(rows))
 
 def get_last_sleep(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     row = conn.execute(
         "SELECT sleep_time,wake_time,duration_hours,quality,date FROM sleep "
         "WHERE user_id=? ORDER BY id DESC LIMIT 1", (uid,)
@@ -1413,13 +1435,13 @@ def build_sleep_stats(uid):
 # ─────────────────────────────────────────
 
 def add_waist(uid, cm):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute("INSERT INTO waist (user_id,waist_cm,date) VALUES (?,?,?)",
                  (uid, cm, now_samara().strftime("%Y-%m-%d %H:%M")))
     conn.commit(); conn.close()
 
 def get_waist_history(uid, limit=14):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute("SELECT waist_cm,date FROM waist WHERE user_id=? ORDER BY id DESC LIMIT ?",
                         (uid, limit)).fetchall()
     conn.close()
@@ -1452,7 +1474,7 @@ ACHIEVEMENTS = {
 }
 
 def get_unlocked_achievements(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute("SELECT achievement_key, unlocked_date FROM achievements WHERE user_id=? ORDER BY id",
                         (uid,)).fetchall()
     conn.close()
@@ -1462,7 +1484,7 @@ def unlock_achievement(uid, key):
     """Выдаёт достижение если ещё не получено. Возвращает True если выдано впервые."""
     if key not in ACHIEVEMENTS:
         return False
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     ex = conn.execute("SELECT id FROM achievements WHERE user_id=? AND achievement_key=?",
                       (uid, key)).fetchone()
     if ex:
@@ -1484,7 +1506,7 @@ def check_and_unlock(uid):
     current, best = get_streak(uid)
     workouts_count = 0
     try:
-        conn = sqlite3.connect("weight_tracker.db")
+        conn = sqlite3.connect(DB_PATH)
         workouts_count = conn.execute("SELECT COUNT(*) FROM workouts WHERE user_id=?", (uid,)).fetchone()[0]
         conn.close()
     except Exception:
@@ -1553,7 +1575,7 @@ def rest_timer_worker(uid, seconds, start_time_str):
         pass
 
 def get_last_waist(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     row = conn.execute("SELECT waist_cm,date FROM waist WHERE user_id=? ORDER BY id DESC LIMIT 1",
                        (uid,)).fetchone()
     conn.close()
@@ -1592,7 +1614,7 @@ def build_waist_chart(uid):
 
 def add_inbody_record(uid, data):
     """Сохраняет результаты замера InBody в БД"""
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute(
         "INSERT INTO inbody (user_id,weight,muscle_mass,fat_percent,fat_mass_kg,water,protein,"
         "bone,visceral_fat,bmi,lean_mass,bmr,tdee,optimal_weight,report_date,date) "
@@ -1605,7 +1627,7 @@ def add_inbody_record(uid, data):
     conn.commit(); conn.close()
 
 def get_inbody_history(uid, limit=10):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute(
         "SELECT weight,muscle_mass,fat_percent,fat_mass_kg,water,protein,bone,visceral_fat,"
         "bmi,lean_mass,bmr,tdee,optimal_weight,report_date,date FROM inbody "
@@ -1615,7 +1637,7 @@ def get_inbody_history(uid, limit=10):
     return list(reversed(rows))
 
 def get_last_inbody(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     row = conn.execute(
         "SELECT weight,muscle_mass,fat_percent,fat_mass_kg,water,protein,bone,visceral_fat,"
         "bmi,lean_mass,bmr,tdee,optimal_weight,report_date,date FROM inbody "
@@ -1759,14 +1781,14 @@ def build_inbody_history_text(uid):
     return "\n".join(lines)
 
 def set_state(uid, state, extra=""):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute("INSERT INTO user_state (user_id,state,extra) VALUES (?,?,?) "
                  "ON CONFLICT(user_id) DO UPDATE SET state=excluded.state, extra=excluded.extra",
                  (uid, state, extra))
     conn.commit(); conn.close()
 
 def get_state(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     row = conn.execute("SELECT state,extra FROM user_state WHERE user_id=?", (uid,)).fetchone()
     conn.close()
     return (row[0], row[1]) if row else ("idle", "")
@@ -2624,7 +2646,7 @@ def _build_ascii_chart_generic(values, labels, unit="", height=7):
 
 def build_kcal_ascii_chart(uid, days=14):
     """ASCII-график калорий за N дней."""
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute(
         "SELECT date(date), SUM(kcal) FROM food_diary WHERE user_id=? "
         "AND date>=date('now',?) GROUP BY date(date) ORDER BY date(date)",
@@ -2641,7 +2663,7 @@ def build_kcal_ascii_chart(uid, days=14):
 
 def build_water_ascii_chart(uid, days=14):
     """ASCII-график воды за N дней."""
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute(
         "SELECT date, SUM(ml) FROM water_ml_log WHERE user_id=? "
         "AND date>=date('now',?) GROUP BY date ORDER BY date",
@@ -2659,7 +2681,7 @@ def build_water_ascii_chart(uid, days=14):
 
 def build_steps_ascii_chart(uid, days=14):
     """ASCII-график шагов за N дней."""
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute(
         "SELECT date(date), step_count FROM steps WHERE user_id=? "
         "AND date>=date('now',?) ORDER BY date(date)",
@@ -2801,14 +2823,14 @@ MEASUREMENTS_LIST = [
 ]
 
 def save_measurement(uid, part, cm):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute(
         "INSERT INTO measurements (user_id, part, cm, date) VALUES (?,?,?,?)",
         (uid, part, cm, now_samara().strftime("%Y-%m-%d")))
     conn.commit(); conn.close()
 
 def get_measurements_history(uid, part, limit=10):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute(
         "SELECT cm, date FROM measurements WHERE user_id=? AND part=? ORDER BY id DESC LIMIT ?",
         (uid, part, limit)).fetchall()
@@ -2816,7 +2838,7 @@ def get_measurements_history(uid, part, limit=10):
     return list(reversed(rows))
 
 def get_all_measurements_latest(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     result = {}
     for key, label in MEASUREMENTS_LIST:
         row = conn.execute(
@@ -2879,14 +2901,14 @@ def cancel_rest_timer(cid):
 #  ДНЕВНИК ТРЕНИРОВОК
 # ══════════════════════════════════════════════════════
 def log_workout_exercise(uid, exercise, weight_kg, reps, sets):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute(
         "INSERT INTO workout_weights (user_id,exercise,weight_kg,reps,sets,date) VALUES (?,?,?,?,?,?)",
         (uid, exercise.lower().strip(), weight_kg, reps, sets, now_samara().strftime("%Y-%m-%d %H:%M")))
     conn.commit(); conn.close()
 
 def get_workout_history(uid, limit=20):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute(
         "SELECT exercise, weight_kg, reps, sets, date FROM workout_weights "
         "WHERE user_id=? ORDER BY id DESC LIMIT ?", (uid, limit)).fetchall()
@@ -2894,7 +2916,7 @@ def get_workout_history(uid, limit=20):
     return rows
 
 def get_last_workout_entry(uid, exercise):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     row = conn.execute(
         "SELECT weight_kg, reps, sets, date FROM workout_weights "
         "WHERE user_id=? AND exercise=? ORDER BY id DESC LIMIT 1",
@@ -2922,7 +2944,7 @@ def build_workout_diary(uid):
 
 def check_progression_advice(uid, exercise, weight_kg, reps, sets):
     """Если 3+ записи с одинаковым весом и reps>=12 — советуем увеличить"""
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute(
         "SELECT weight_kg, reps FROM workout_weights "
         "WHERE user_id=? AND exercise=? ORDER BY id DESC LIMIT 5",
@@ -2940,7 +2962,7 @@ def check_progression_advice(uid, exercise, weight_kg, reps, sets):
 #  КОРРЕЛЯЦИИ И НЕДЕЛЬНЫЙ ОТЧЁТ
 # ══════════════════════════════════════════════════════
 def build_correlations_report(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     lines = ["🔬 *Корреляции (последние 14 дней):*\n"]
     # Сон → вес
     sleep_rows = conn.execute(
@@ -2984,14 +3006,14 @@ def build_correlations_report(uid):
     return "\n".join(lines)
 
 def log_meal_entry(uid, meal_slot, product, grams, kcal):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute(
         "INSERT INTO food_diary (user_id,meal,product,grams,kcal,date) VALUES (?,?,?,?,?,?)",
         (uid, meal_slot, product, grams, kcal, now_samara().strftime("%Y-%m-%d"))).fetchall()
     conn.commit(); conn.close()
 
 def get_meals_today(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute(
         "SELECT meal, product, grams, kcal FROM food_diary WHERE user_id=? AND date=?",
         (uid, now_samara().strftime("%Y-%m-%d"))).fetchall()
@@ -3039,14 +3061,14 @@ IF_PROTOCOLS = {
 }
 
 def save_if_start(uid, protocol, start_time_str):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute(
         "INSERT OR REPLACE INTO if_tracker (user_id, protocol, start_time, date) VALUES (?,?,?,?)",
         (uid, protocol, start_time_str, now_samara().strftime("%Y-%m-%d")))
     conn.commit(); conn.close()
 
 def get_if_status(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     row = conn.execute(
         "SELECT protocol, start_time, date FROM if_tracker WHERE user_id=? ORDER BY id DESC LIMIT 1",
         (uid,)).fetchone()
@@ -3125,7 +3147,7 @@ def get_todays_program(program_name):
 #  СТРИКИ
 # ══════════════════════════════════════════════════════
 def update_streak(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     today_str = now_samara().strftime("%Y-%m-%d")
     row = conn.execute(
         "SELECT last_entry_date, current_streak, best_streak FROM streak WHERE user_id=?",
@@ -3157,7 +3179,7 @@ def update_streak(uid):
 
 def update_kcal_streak(uid):
     """Update calorie norm streak. Call when calorie norm is met."""
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     today_str = now_samara().strftime("%Y-%m-%d")
     row = conn.execute(
         "SELECT last_date, current_streak, best_streak FROM kcal_streak WHERE user_id=?",
@@ -3189,7 +3211,7 @@ def update_kcal_streak(uid):
     return new_current, new_best
 
 def get_kcal_streak(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     row = conn.execute(
         "SELECT current_streak, best_streak FROM kcal_streak WHERE user_id=?", (uid,)).fetchone()
     conn.close()
@@ -3197,7 +3219,7 @@ def get_kcal_streak(uid):
 
 
 def get_streak(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     row = conn.execute(
         "SELECT current_streak, best_streak FROM streak WHERE user_id=?", (uid,)).fetchone()
     conn.close()
@@ -3215,7 +3237,7 @@ CHALLENGES = {
 }
 
 def start_challenge(uid, challenge_key):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     today_str = now_samara().strftime("%Y-%m-%d")
     conn.execute(
         "INSERT OR REPLACE INTO challenges (user_id, challenge_key, start_date, progress, completed) VALUES (?,?,?,0,0)",
@@ -3223,7 +3245,7 @@ def start_challenge(uid, challenge_key):
     conn.commit(); conn.close()
 
 def get_active_challenges(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute(
         "SELECT challenge_key, start_date, progress, completed FROM challenges WHERE user_id=? AND completed=0",
         (uid,)).fetchall()
@@ -3264,7 +3286,7 @@ def build_challenges_menu_text(uid):
 #  РЕЙТИНГ ДРУЗЕЙ
 # ══════════════════════════════════════════════════════
 def add_friend(uid, friend_id):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     try:
         conn.execute("INSERT OR IGNORE INTO friends (user_id, friend_id) VALUES (?,?)", (uid, friend_id))
         conn.commit()
@@ -3275,7 +3297,7 @@ def add_friend(uid, friend_id):
     return result
 
 def get_friends(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute("SELECT friend_id FROM friends WHERE user_id=?", (uid,)).fetchall()
     conn.close()
     return [r[0] for r in rows]
@@ -3289,7 +3311,7 @@ def build_friends_leaderboard(uid):
     all_ids = [uid] + friends
     today = now_samara().strftime("%Y-%m-%d")
     week_ago = (now_samara() - timedelta(days=7)).strftime("%Y-%m-%d")
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     scores = []
     for fid in all_ids:
         steps = conn.execute(
@@ -3318,7 +3340,7 @@ def build_ai_advice(uid):
 
     today = now_samara().strftime("%Y-%m-%d")
     yesterday = (now_samara() - timedelta(days=1)).strftime("%Y-%m-%d")
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
 
     # Собираем данные
     last_sleep = conn.execute(
@@ -3601,14 +3623,14 @@ def build_macros_today(uid):
 #  ТРЕКЕР ДАВЛЕНИЯ И ПУЛЬСА
 # ══════════════════════════════════════════════════════
 def log_pressure(uid, systolic, diastolic, pulse=None):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute(
         "INSERT INTO pressure_log (user_id, systolic, diastolic, pulse, date) VALUES (?,?,?,?,?)",
         (uid, systolic, diastolic, pulse, now_samara().strftime("%Y-%m-%d %H:%M")))
     conn.commit(); conn.close()
 
 def get_pressure_history(uid, limit=10):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute(
         "SELECT systolic, diastolic, pulse, date FROM pressure_log WHERE user_id=? ORDER BY id DESC LIMIT ?",
         (uid, limit)).fetchall()
@@ -3664,7 +3686,7 @@ def build_medications_today(uid):
 def export_all_data_csv(uid):
     """Экспортирует все данные пользователя в CSV-строку"""
     import io as _io
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     output = _io.StringIO()
 
     # Веса
@@ -3710,7 +3732,7 @@ def export_all_data_csv(uid):
 
 def export_monthly_report_text(uid):
     """Текстовый отчёт за последние 30 дней"""
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     month_ago = (now_samara() - timedelta(days=30)).strftime("%Y-%m-%d")
     today = now_samara().strftime("%Y-%m-%d")
 
@@ -3823,14 +3845,14 @@ def parse_voice_command(text):
 #  ПОЛЬЗОВАТЕЛЬСКИЕ НАПОМИНАНИЯ
 # ══════════════════════════════════════════════════════
 def save_user_reminder(uid, text, hour, minute, repeat_daily=True):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute(
         "INSERT INTO user_reminders (user_id, reminder_text, hour, minute, repeat_daily, active) VALUES (?,?,?,?,?,1)",
         (uid, text, hour, minute, 1 if repeat_daily else 0))
     conn.commit(); conn.close()
 
 def get_user_reminders(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute(
         "SELECT id, reminder_text, hour, minute FROM user_reminders WHERE user_id=? AND active=1",
         (uid,)).fetchall()
@@ -3838,7 +3860,7 @@ def get_user_reminders(uid):
     return rows
 
 def delete_user_reminder(uid, rid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute("UPDATE user_reminders SET active=0 WHERE id=? AND user_id=?", (rid, uid))
     conn.commit(); conn.close()
 
@@ -4094,17 +4116,17 @@ def build_shopping_list_from_menu():
 #  ИЗБРАННЫЕ БЛЮДА
 # ══════════════════════════════════════════════════════
 def add_favorite_dish(uid, dish):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute("INSERT OR IGNORE INTO favorite_dishes (user_id, dish) VALUES (?,?)", (uid, dish))
     conn.commit(); conn.close()
 
 def remove_favorite_dish(uid, dish):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute("DELETE FROM favorite_dishes WHERE user_id=? AND dish=?", (uid, dish))
     conn.commit(); conn.close()
 
 def get_favorite_dishes(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute("SELECT dish FROM favorite_dishes WHERE user_id=?", (uid,)).fetchall()
     conn.close()
     return [r[0] for r in rows]
@@ -4226,7 +4248,7 @@ def get_quote_of_day():
 
 def build_trainer_message(uid):
     """Виртуальный тренер — анализирует активность и реагирует"""
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     today = now_samara().date()
     # Последняя запись веса
     last_weight = conn.execute(
@@ -4281,7 +4303,7 @@ def build_trainer_message(uid):
 # ══════════════════════════════════════════════════════
 def build_activity_heatmap(uid):
     """Текстовая тепловая карта активности за последние 5 недель (как GitHub)"""
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     today = now_samara().date()
     # Собираем данные за 35 дней
     days_data = {}
@@ -4344,7 +4366,7 @@ def build_month_comparison(uid):
         prev_month_start = cur_month_start.replace(month=cur_month_start.month-1)
     prev_month_end = cur_month_start - timedelta(days=1)
 
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
 
     def get_avg(table, col, start, end):
         r = conn.execute(
@@ -4438,7 +4460,7 @@ def build_daily_goals_pct(uid):
     goal_water = 8
 
     today = now_samara().date()
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
 
     lines = ["🎯 *ВЫПОЛНЕНИЕ ЦЕЛЕЙ (7 дней)*\n"]
     lines.append(f"Цели: {goal_steps:,} шагов | {goal_kcal} ккал | {goal_water} стак. воды\n".replace(",", " "))
@@ -4488,7 +4510,7 @@ def build_daily_goals_pct(uid):
 # ══════════════════════════════════════════════════════
 def log_sleep_hours(uid, hours):
     """Упрощённое логирование сна в sleep_log (только часы)."""
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     today = now_samara().date().strftime("%Y-%m-%d")
     conn.execute(
         "INSERT OR REPLACE INTO sleep_log (user_id, date, hours) VALUES (?,?,?)",
@@ -4497,7 +4519,7 @@ def log_sleep_hours(uid, hours):
 
 def get_sleep_history_simple(uid, days=7):
     """Получает историю сна из sleep_log (упрощённая таблица, только часы)."""
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     today = now_samara().date()
     since = (today - timedelta(days=days)).strftime("%Y-%m-%d")
     rows = conn.execute(
@@ -4602,7 +4624,7 @@ LEVELS = [
 ]
 
 def get_xp(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute("INSERT OR IGNORE INTO user_xp (user_id, total_xp) VALUES (?,0)", (uid,))
     conn.commit()
     r = conn.execute("SELECT total_xp FROM user_xp WHERE user_id=?", (uid,)).fetchone()
@@ -4665,7 +4687,7 @@ WEEKLY_CHALLENGES = [
 ]
 
 def get_current_challenge(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     r = conn.execute(
         "SELECT challenge_id, start_date, completed FROM weekly_challenge "
         "WHERE user_id=? ORDER BY id DESC LIMIT 1", (uid,)).fetchone()
@@ -4673,7 +4695,7 @@ def get_current_challenge(uid):
     return r
 
 def log_exercise(uid, exercise, weight_kg, sets, reps):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     today = now_samara().date().strftime("%Y-%m-%d")
     conn.execute(
         "INSERT INTO exercise_log (user_id, date, exercise, weight_kg, sets, reps) "
@@ -4682,7 +4704,7 @@ def log_exercise(uid, exercise, weight_kg, sets, reps):
     conn.commit(); conn.close()
 
 def build_exercise_log_today(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     today = now_samara().date().strftime("%Y-%m-%d")
     rows = conn.execute(
         "SELECT exercise, weight_kg, sets, reps FROM exercise_log "
@@ -4763,7 +4785,7 @@ def get_referral_code(uid):
     return f"FIT{uid}"
 
 def get_referral_count(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     r = conn.execute(
         "SELECT COUNT(*) FROM referrals WHERE referrer_id=? OR referrer_uid=?", (uid, uid)).fetchone()
     conn.close()
@@ -4774,7 +4796,7 @@ def register_referral(new_uid, ref_code):
         referrer_id = int(ref_code.replace("FIT", ""))
         if referrer_id == new_uid:
             return False
-        conn = sqlite3.connect("weight_tracker.db")
+        conn = sqlite3.connect(DB_PATH)
         existing = conn.execute(
             "SELECT id FROM referrals WHERE new_user_id=? OR referred_uid=?", (new_uid, new_uid)).fetchone()
         if not existing:
@@ -4791,7 +4813,7 @@ def register_referral(new_uid, ref_code):
 
 def export_full_json(uid):
     import json as _json
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     data = {}
     tables = [
         ("weights", "SELECT date, weight FROM weights WHERE user_id=? ORDER BY date"),
@@ -4896,7 +4918,7 @@ def analyze_receipt_photo(image_bytes, mime_type="image/jpeg"):
 #  ШАБЛОНЫ ПРИЁМОВ ПИЩИ
 # ══════════════════════════════════════════════════════
 def delete_meal_template(uid, name):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute("DELETE FROM meal_templates WHERE user_id=? AND name=?", (uid, name))
     conn.commit(); conn.close()
 
@@ -4906,7 +4928,7 @@ def apply_meal_template(uid, name):
     for tname, items in templates:
         if tname == name:
             today = now_samara().date().strftime("%Y-%m-%d")
-            conn = sqlite3.connect("weight_tracker.db")
+            conn = sqlite3.connect(DB_PATH)
             for food_name, calories in items:
                 conn.execute(
                     "INSERT INTO food_diary (user_id, date, food_name, calories) VALUES (?,?,?,?)",
@@ -4939,7 +4961,7 @@ def build_templates_menu(uid):
 # ══════════════════════════════════════════════════════
 def build_today_summary(uid):
     today = now_samara().date().strftime("%Y-%m-%d")
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
 
     # Вес
     w_row = conn.execute(
@@ -5037,7 +5059,7 @@ def estimate_calories_burned(steps, workout_done=False, weight_kg=80):
 
 def build_calorie_balance(uid):
     today = now_samara().date().strftime("%Y-%m-%d")
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     kcal_eaten = conn.execute(
         "SELECT SUM(kcal) FROM food_diary WHERE user_id=? AND date=?",
         (uid, today)).fetchone()
@@ -5104,7 +5126,7 @@ WORKOUT_MUSCLES = {
 
 def build_muscle_recovery(uid):
     """Показывает готовность мышц к тренировке"""
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     # Последние 5 тренировок
     rows = conn.execute(
         "SELECT date, exercise FROM exercise_log WHERE user_id=? "
@@ -5152,7 +5174,7 @@ def build_muscle_recovery(uid):
 #  ТАЙМЕР КАРДИО
 # ══════════════════════════════════════════════════════
 def start_cardio_timer(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     now_str = now_samara().strftime("%Y-%m-%d %H:%M:%S")
     conn.execute(
         "INSERT OR REPLACE INTO cardio_sessions (user_id, start_time, end_time, kcal) "
@@ -5160,7 +5182,7 @@ def start_cardio_timer(uid):
     conn.commit(); conn.close()
 
 def stop_cardio_timer(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     row = conn.execute(
         "SELECT id, start_time FROM cardio_sessions WHERE user_id=? AND end_time IS NULL "
         "ORDER BY id DESC LIMIT 1", (uid,)).fetchone()
@@ -5244,7 +5266,7 @@ def link_partner(uid, partner_code):
         partner_id = int(partner_code.replace("PAIR", ""))
         if partner_id == uid:
             return False, "Нельзя добавить себя"
-        conn = sqlite3.connect("weight_tracker.db")
+        conn = sqlite3.connect(DB_PATH)
         # Проверяем что partner_id существует
         exists = conn.execute(
             "SELECT user_id FROM user_profile WHERE user_id=?", (partner_id,)).fetchone()
@@ -5263,7 +5285,7 @@ def link_partner(uid, partner_code):
         return False, "Неверный код партнёра"
 
 def get_partner(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     r = conn.execute(
         "SELECT partner_id FROM partner_links WHERE user_id=?", (uid,)).fetchone()
     conn.close()
@@ -5379,7 +5401,7 @@ def add_water_ml(uid, ml, drink_type="вода"):
     now = now_samara()
     today = now.strftime("%Y-%m-%d")
     created_at = now.strftime("%Y-%m-%d %H:%M")
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute(
         "INSERT INTO water_ml_log (user_id, date, ml, drink_type, created_at) VALUES (?,?,?,?,?)",
         (uid, today, ml, drink_type, created_at))
@@ -5388,7 +5410,7 @@ def add_water_ml(uid, ml, drink_type="вода"):
 def get_water_ml_today(uid):
     """Возвращает суммарный ml воды с учётом коэффициента гидратации."""
     today = now_samara().strftime("%Y-%m-%d")
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute(
         "SELECT ml, drink_type FROM water_ml_log WHERE user_id=? AND date=?",
         (uid, today)).fetchall()
@@ -5402,7 +5424,7 @@ def get_water_ml_today(uid):
 def get_water_entries_today(uid):
     """Возвращает все записи о напитках за сегодня (для истории/удаления)."""
     today = now_samara().strftime("%Y-%m-%d")
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute(
         "SELECT id, ml, drink_type, created_at FROM water_ml_log WHERE user_id=? AND date=? ORDER BY id DESC",
         (uid, today)).fetchall()
@@ -5412,7 +5434,7 @@ def get_water_entries_today(uid):
 def delete_last_water_entry(uid):
     """Удаляет последнюю запись о напитке."""
     today = now_samara().strftime("%Y-%m-%d")
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     row = conn.execute(
         "SELECT id FROM water_ml_log WHERE user_id=? AND date=? ORDER BY id DESC LIMIT 1",
         (uid, today)).fetchone()
@@ -5433,7 +5455,7 @@ def get_water_goal_ml(uid):
 
 def get_favorite_drinks(uid, limit=3):
     """Возвращает последние N уникальных напитков пользователя (для быстрого выбора)."""
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute(
         """SELECT drink_type, COUNT(*) as cnt FROM water_ml_log
            WHERE user_id=? AND drink_type IS NOT NULL AND drink_type != 'вода'
@@ -5447,7 +5469,7 @@ def build_drinks_weekly_stats(uid):
     from datetime import timedelta
     today = now_samara().date()
     week_ago = (today - timedelta(days=6)).isoformat()
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute(
         """SELECT drink_type, SUM(ml), COUNT(*) FROM water_ml_log
            WHERE user_id=? AND date>=? GROUP BY drink_type ORDER BY SUM(ml) DESC""",
@@ -5539,13 +5561,13 @@ def build_barcode_result(info, grams=100):
 
 def log_stress(uid, level, note=""):
     today = now_samara().strftime("%Y-%m-%d")
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute("INSERT INTO stress_log (user_id,date,level,note) VALUES (?,?,?,?)",
                  (uid, today, level, note))
     conn.commit(); conn.close()
 
 def get_stress_history(uid, days=14):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute(
         "SELECT date, level, note FROM stress_log WHERE user_id=? ORDER BY date DESC LIMIT ?",
         (uid, days)).fetchall()
@@ -5577,7 +5599,7 @@ CYCLE_PHASES = {
 }
 
 def get_cycle_phase(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     row = conn.execute(
         "SELECT period_start FROM cycle_log WHERE user_id=? ORDER BY id DESC LIMIT 1",
         (uid,)).fetchone()
@@ -5596,7 +5618,7 @@ def get_cycle_phase(uid):
 
 def log_cycle_start_legacy(uid):
     today = now_samara().strftime("%Y-%m-%d")
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     try:
         conn.execute("INSERT INTO cycle_log (uid, cycle_start) VALUES (?,?)", (uid, today))
     except Exception:
@@ -5609,13 +5631,13 @@ def log_cycle_start_legacy(uid):
 
 def log_hrv(uid, hrv=None, pulse=None):
     today = now_samara().strftime("%Y-%m-%d")
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute("INSERT INTO hrv_log (user_id,date,hrv,resting_pulse) VALUES (?,?,?,?)",
                  (uid, today, hrv or 0, pulse or 0))
     conn.commit(); conn.close()
 
 def build_hrv_report(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute(
         "SELECT date, hrv, resting_pulse FROM hrv_log WHERE user_id=? ORDER BY date DESC LIMIT 14",
         (uid,)).fetchall()
@@ -5641,13 +5663,13 @@ def build_hrv_report(uid):
 
 def save_body_photo(uid, file_id, note=""):
     today = now_samara().strftime("%Y-%m-%d")
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute("INSERT INTO body_photos (user_id,date,file_id,note) VALUES (?,?,?,?)",
                  (uid, today, file_id, note))
     conn.commit(); conn.close()
 
 def get_body_photos(uid, limit=10):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute(
         "SELECT date, file_id, note FROM body_photos WHERE user_id=? ORDER BY date DESC LIMIT ?",
         (uid, limit)).fetchall()
@@ -5678,14 +5700,14 @@ def calculate_1rm(weight_kg, reps):
 def log_1rm(uid, exercise, weight_kg, reps):
     one_rm = calculate_1rm(weight_kg, reps)
     today = now_samara().strftime("%Y-%m-%d")
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute("INSERT INTO one_rm_log (user_id,exercise,weight_kg,reps,one_rm,date) VALUES (?,?,?,?,?,?)",
                  (uid, exercise.lower(), weight_kg, reps, one_rm, today))
     conn.commit(); conn.close()
     return one_rm
 
 def get_1rm_history(uid, exercise):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute(
         "SELECT date, weight_kg, reps, one_rm FROM one_rm_log WHERE user_id=? AND exercise=? ORDER BY date DESC LIMIT 10",
         (uid, exercise.lower())).fetchall()
@@ -5693,7 +5715,7 @@ def get_1rm_history(uid, exercise):
     return rows
 
 def build_1rm_report(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute(
         "SELECT exercise, MAX(one_rm), MAX(date) FROM one_rm_log WHERE user_id=? GROUP BY exercise ORDER BY MAX(date) DESC LIMIT 10",
         (uid,)).fetchall()
@@ -5712,7 +5734,7 @@ def build_1rm_report(uid):
 # ═══════════════════════════════════════════════════════════
 
 def log_exercise_set(uid, exercise, weight_kg, reps, sets=1):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('''CREATE TABLE IF NOT EXISTS exercise_journal (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
@@ -5723,7 +5745,7 @@ def log_exercise_set(uid, exercise, weight_kg, reps, sets=1):
     conn.commit(); conn.close()
 
 def get_exercise_history(uid, exercise=None, limit=10):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('''CREATE TABLE IF NOT EXISTS exercise_journal (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
@@ -5754,7 +5776,7 @@ def build_exercise_history(uid, exercise):
     return "\n".join(lines)
 
 def get_activity_streak(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute("SELECT DISTINCT date FROM workout_log WHERE user_id=? ORDER BY date DESC", (uid,))
     rows = c.fetchall(); conn.close()
@@ -5842,7 +5864,7 @@ def build_hr_zones(uid):
     return "\n".join(lines), kb
 
 def log_cardio_session(uid, minutes, zone, avg_hr=0):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('''CREATE TABLE IF NOT EXISTS cardio_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
@@ -5930,7 +5952,7 @@ def build_ai_week_analysis(uid):
     sd = get_steps(uid, limit=7)
     today = now_samara().strftime("%Y-%m-%d")
     week_ago = (now_samara() - timedelta(days=7)).strftime("%Y-%m-%d")
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     kcal_rows = conn.execute(
         "SELECT SUM(kcal) FROM food_diary WHERE user_id=? AND date>=?", (uid, week_ago)).fetchone()
     workout_rows = conn.execute(
@@ -6045,7 +6067,7 @@ def import_health_csv(uid, file_bytes: bytes, source: str = "apple"):
             if steps_val and ("step" in type_val or "шаги" in type_val or source == "google_steps"):
                 try:
                     steps = int(float(steps_val))
-                    conn = sqlite3.connect("weight_tracker.db")
+                    conn = sqlite3.connect(DB_PATH)
                     ex = conn.execute("SELECT id FROM steps WHERE user_id=? AND date=?", (uid, date_str)).fetchone()
                     if not ex:
                         conn.execute("INSERT INTO steps (user_id,steps,date) VALUES (?,?,?)", (uid, steps, date_str))
@@ -6059,7 +6081,7 @@ def import_health_csv(uid, file_bytes: bytes, source: str = "apple"):
                 try:
                     w = float(weight_val)
                     if 30 < w < 300:
-                        conn = sqlite3.connect("weight_tracker.db")
+                        conn = sqlite3.connect(DB_PATH)
                         ex = conn.execute("SELECT id FROM weights WHERE user_id=? AND date=?", (uid, date_str)).fetchone()
                         if not ex:
                             conn.execute("INSERT INTO weights (user_id,weight,date) VALUES (?,?,?)", (uid, w, date_str))
@@ -6068,7 +6090,7 @@ def import_health_csv(uid, file_bytes: bytes, source: str = "apple"):
                 except Exception:
                     pass
         # Запишем лог
-        conn = sqlite3.connect("weight_tracker.db")
+        conn = sqlite3.connect(DB_PATH)
         conn.execute("INSERT INTO health_import_log (user_id,source,imported_at,records) VALUES (?,?,?,?)",
                      (uid, source, now_samara().strftime("%Y-%m-%d %H:%M"), imported))
         conn.commit(); conn.close()
@@ -6173,7 +6195,7 @@ MOOD_EMOJIS = {1:"😫",2:"😔",3:"😕",4:"😐",5:"🙂",6:"😊",7:"😀",8:
 def log_mood_full(uid, mood, energy, note=""):
     """Расширенная версия: настроение + энергия + заметка"""
     today = now_samara().strftime("%Y-%m-%d")
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute("CREATE TABLE IF NOT EXISTS mood_full (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, date TEXT, mood INTEGER, energy INTEGER, note TEXT)")
     ex = conn.execute("SELECT id FROM mood_full WHERE user_id=? AND date=?", (uid, today)).fetchone()
     if ex:
@@ -6183,7 +6205,7 @@ def log_mood_full(uid, mood, energy, note=""):
     conn.commit(); conn.close()
 
 def build_mood_week(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     try:
         conn.execute("CREATE TABLE IF NOT EXISTS mood_full (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, date TEXT, mood INTEGER, energy INTEGER, note TEXT)")
         rows = conn.execute(
@@ -6259,7 +6281,7 @@ def calculate_body_fat_navy(uid):
     p = get_profile(uid)
     if not p:
         return None, "Профиль не найден"
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute("SELECT part, cm FROM measurements WHERE user_id=? ORDER BY date DESC LIMIT 20", (uid,))
     rows = c.fetchall(); conn.close()
@@ -6299,7 +6321,7 @@ def calculate_body_fat_navy(uid):
     return bf, "\n".join(lines)
 
 def build_measurements_compare(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute("SELECT part, cm, date FROM measurements WHERE user_id=? ORDER BY date ASC", (uid,))
     rows = c.fetchall(); conn.close()
@@ -6333,7 +6355,7 @@ ACHIEVEMENT_TREE = [
 ]
 
 def build_achievement_tree(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute("SELECT total_xp FROM user_xp WHERE user_id=?", (uid,))
     row = c.fetchone(); conn.close()
@@ -6383,7 +6405,7 @@ def build_biorhythms(uid):
 
 def build_streak_board(uid):
     """Топ серий по всем метрикам"""
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     results = {}
     # Тренировки
@@ -6485,7 +6507,7 @@ def build_plateau_prediction(uid):
 # ── Трекер медикаментов ───────────────────────────────────
 def add_medication(uid, name, dose, schedule_time):
     """Добавить медикамент в трекер"""
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('''CREATE TABLE IF NOT EXISTS medications (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
@@ -6498,7 +6520,7 @@ def add_medication(uid, name, dose, schedule_time):
     conn.commit(); conn.close()
 
 def log_medication_taken(uid, med_id):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('''CREATE TABLE IF NOT EXISTS medication_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
@@ -6511,7 +6533,7 @@ def log_medication_taken(uid, med_id):
     conn.commit(); conn.close()
 
 def get_medications(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('''CREATE TABLE IF NOT EXISTS medications (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
@@ -6521,7 +6543,7 @@ def get_medications(uid):
     return rows
 
 def get_medications_taken_today(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('''CREATE TABLE IF NOT EXISTS medication_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
@@ -6565,7 +6587,7 @@ CAFFEINE_ITEMS = {
 }
 
 def log_caffeine(uid, item_key, qty=1):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('''CREATE TABLE IF NOT EXISTS caffeine_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
@@ -6599,7 +6621,7 @@ def log_caffeine(uid, item_key, qty=1):
     return mg
 
 def get_caffeine_today(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('''CREATE TABLE IF NOT EXISTS caffeine_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
@@ -6643,7 +6665,7 @@ def build_caffeine_menu(uid):
 # ── Энергия дня ──────────────────────────────────────────
 def log_energy(uid, level, period="morning"):
     """Уровень энергии 1–5, period: morning / evening"""
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('''CREATE TABLE IF NOT EXISTS energy_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
@@ -6654,7 +6676,7 @@ def log_energy(uid, level, period="morning"):
     conn.commit(); conn.close()
 
 def build_energy_menu(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('''CREATE TABLE IF NOT EXISTS energy_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
@@ -6689,7 +6711,7 @@ WELLBEING_TAGS = ["мигрень", "аллергия", "простуда", "у�
                   "расстройство желудка", "бессонница", "отёки", "высокое давление", "другое"]
 
 def add_wellbeing_note(uid, text, tags=None):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('''CREATE TABLE IF NOT EXISTS wellbeing_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
@@ -6701,7 +6723,7 @@ def add_wellbeing_note(uid, text, tags=None):
     conn.commit(); conn.close()
 
 def build_wellbeing_log(uid, limit=7):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('''CREATE TABLE IF NOT EXISTS wellbeing_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
@@ -6769,7 +6791,7 @@ def build_monthly_html_report(uid):
     name = p.get("name", "Пользователь")
     today = date.today()
     month_start = today.replace(day=1).isoformat()
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     # Вес
     c.execute("SELECT date, weight_value FROM weights WHERE user_id=? AND date >= ? ORDER BY date",
@@ -6841,7 +6863,7 @@ def build_monthly_html_report(uid):
 # ── Режим соревнования с партнёром ───────────────────────
 def get_competition_status(uid):
     """Сравнить XP текущего пользователя и партнёра за неделю"""
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     # Партнёр
     c.execute('''CREATE TABLE IF NOT EXISTS partner_pairs (
@@ -6896,7 +6918,7 @@ def add_xp(uid, amount, reason=""):
     if isinstance(amount, str):
         amount = XP_REWARDS.get(amount, 5)
     try:
-        conn = sqlite3.connect("weight_tracker.db")
+        conn = sqlite3.connect(DB_PATH)
         conn.execute("INSERT OR IGNORE INTO user_xp (user_id, total_xp) VALUES (?,0)", (uid,))
         conn.execute("UPDATE user_xp SET total_xp = total_xp + ? WHERE user_id=?", (amount, uid))
         conn.execute('''CREATE TABLE IF NOT EXISTS xp_log (
@@ -6930,7 +6952,7 @@ def build_personal_records(uid):
         avg_steps = round(sum(r[0] for r in sd)/len(sd))
         lines.append(f"👣 Рекорд шагов: *{best_day[0]:,}* ({best_day[1][:10]})".replace(",","_"))
         lines.append(f"👣 Среднее шагов/день: *{avg_steps:,}*".replace(",","_"))
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     cur_streak = conn.execute("SELECT current_streak, best_streak FROM streak WHERE user_id=?", (uid,)).fetchone()
     conn.close()
     if cur_streak:
@@ -6945,13 +6967,13 @@ def build_personal_records(uid):
 
 def add_quick_note(uid, text):
     today = now_samara().strftime("%Y-%m-%d %H:%M")
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute("CREATE TABLE IF NOT EXISTS quick_notes (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, note TEXT, created TEXT, done INTEGER DEFAULT 0)")
     conn.execute("INSERT INTO quick_notes (user_id,note,created) VALUES (?,?,?)", (uid, text, today))
     conn.commit(); conn.close()
 
 def get_quick_notes(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute("CREATE TABLE IF NOT EXISTS quick_notes (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, note TEXT, created TEXT, done INTEGER DEFAULT 0)")
     rows = conn.execute(
         "SELECT id, note, done, created FROM quick_notes WHERE user_id=? ORDER BY id DESC LIMIT 15", (uid,)).fetchall()
@@ -7020,7 +7042,7 @@ DEFAULT_HABITS = [
 
 def get_habits_today(uid):
     today = now_samara().strftime("%Y-%m-%d")
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute("CREATE TABLE IF NOT EXISTS habit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, date TEXT, habit_key TEXT)")
     done = {r[0] for r in conn.execute("SELECT habit_key FROM habit_log WHERE user_id=? AND date=?", (uid, today)).fetchall()}
     conn.close()
@@ -7028,7 +7050,7 @@ def get_habits_today(uid):
 
 def toggle_habit(uid, habit_key):
     today = now_samara().strftime("%Y-%m-%d")
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute("CREATE TABLE IF NOT EXISTS habit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, date TEXT, habit_key TEXT)")
     ex = conn.execute("SELECT id FROM habit_log WHERE user_id=? AND date=? AND habit_key=?", (uid, today, habit_key)).fetchone()
     if ex:
@@ -7052,7 +7074,7 @@ def build_habits_keyboard(uid):
     return kb
 
 def build_habits_stats(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute("CREATE TABLE IF NOT EXISTS habit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, date TEXT, habit_key TEXT)")
     rows = conn.execute(
         "SELECT habit_key, COUNT(*) FROM habit_log WHERE user_id=? AND date >= date('now','-30 days') GROUP BY habit_key",
@@ -7135,7 +7157,7 @@ IF_PRESETS = {
 }
 
 def start_fasting(uid, protocol="16:8"):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('''CREATE TABLE IF NOT EXISTS fasting_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
@@ -7148,7 +7170,7 @@ def start_fasting(uid, protocol="16:8"):
     conn.commit(); conn.close()
 
 def stop_fasting(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('''CREATE TABLE IF NOT EXISTS fasting_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
@@ -7159,7 +7181,7 @@ def stop_fasting(uid):
     conn.commit(); conn.close()
 
 def get_fasting_status(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('''CREATE TABLE IF NOT EXISTS fasting_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
@@ -7210,7 +7232,7 @@ def build_fasting_status(uid):
     return "\n".join(lines), kb
 
 def build_fasting_history(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('''CREATE TABLE IF NOT EXISTS fasting_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
@@ -7249,7 +7271,7 @@ def gi_label(gi):
 def build_compare_days_kcal(uid):
     today = date.today().isoformat()
     yesterday = (date.today() - timedelta(days=1)).isoformat()
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     def day_totals(d):
         c.execute("SELECT SUM(kcal), NULL, NULL, NULL FROM food_diary WHERE user_id=? AND date=?",
@@ -7272,7 +7294,7 @@ def build_compare_days_kcal(uid):
 
 # ── Избранные блюда (быстрый повтор) ───────────────────────
 def get_favorite_foods(uid, limit=10):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('''SELECT product, kcal, NULL, NULL, NULL, COUNT(*) as cnt
                  FROM food_diary WHERE user_id=?
@@ -7292,7 +7314,7 @@ ALCOHOL_UNITS = {
 # ── Алиасы для food_diary ──
 def add_food_diary(uid, product, grams, kcal, meal="Обед"):
     """Алиас log_meal_entry для совместимости"""
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute(
         "INSERT INTO food_diary (user_id,meal,product,grams,kcal,date) VALUES (?,?,?,?,?,?)",
         (uid, meal, product, grams, kcal, now_samara().strftime("%Y-%m-%d")))
@@ -7320,7 +7342,7 @@ def build_measurements_report(uid):
     return build_measurements_summary(uid)
 
 def log_alcohol(uid, drink_key, qty=1):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('''CREATE TABLE IF NOT EXISTS alcohol_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
@@ -7332,7 +7354,7 @@ def log_alcohol(uid, drink_key, qty=1):
     conn.commit(); conn.close()
 
 def get_alcohol_today(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('''CREATE TABLE IF NOT EXISTS alcohol_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
@@ -7360,7 +7382,7 @@ def build_alcohol_menu(uid):
     return "\n".join(lines), kb
 
 def build_alcohol_history(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('''CREATE TABLE IF NOT EXISTS alcohol_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
@@ -9188,7 +9210,7 @@ def build_compare_report(uid):
     this_days = date_range(this_start, today)
     last_days = date_range(last_start, last_end)
 
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
 
     def avg_steps(days):
         vals = []
@@ -9302,21 +9324,21 @@ def build_weight_chart(uid):
 # ─────────────────────────────────────────
 
 def add_food_entry(uid, meal, product, grams, kcal):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute("INSERT INTO food_diary (user_id,meal,product,grams,kcal,date) VALUES (?,?,?,?,?,?)",
                  (uid, meal, product, grams, kcal, now_samara().strftime("%Y-%m-%d")))
     conn.commit(); conn.close()
 
 def get_food_today(uid):
     today = now_samara().strftime("%Y-%m-%d")
-    conn  = sqlite3.connect("weight_tracker.db")
+    conn  = sqlite3.connect(DB_PATH)
     rows  = conn.execute("SELECT meal,product,grams,kcal FROM food_diary WHERE user_id=? AND date=? ORDER BY id",
                          (uid, today)).fetchall()
     conn.close()
     return rows
 
 def get_food_favorites(uid, limit=10):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute(
         "SELECT product, grams, kcal_per_100 FROM food_favorites WHERE user_id=? ORDER BY use_count DESC LIMIT ?",
         (uid, limit)).fetchall()
@@ -9324,7 +9346,7 @@ def get_food_favorites(uid, limit=10):
     return rows
 
 def add_food_favorite(uid, product, grams, kcal_per_100):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     existing = conn.execute(
         "SELECT id, use_count FROM food_favorites WHERE user_id=? AND product=?",
         (uid, product)).fetchone()
@@ -9337,7 +9359,7 @@ def add_food_favorite(uid, product, grams, kcal_per_100):
     conn.commit(); conn.close()
 
 def search_food_history(uid, query, limit=10):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute(
         "SELECT DISTINCT product, grams, kcal FROM food_diary WHERE user_id=? AND product LIKE ? ORDER BY id DESC LIMIT ?",
         (uid, f"%{query.lower()}%", limit)).fetchall()
@@ -9345,13 +9367,13 @@ def search_food_history(uid, query, limit=10):
     return rows
 
 def add_quick_note(uid, note):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute("INSERT INTO quick_notes (user_id,note,date,created_at) VALUES (?,?,?,?)",
                  (uid, note, now_samara().strftime("%Y-%m-%d"), now_samara().strftime("%Y-%m-%d %H:%M")))
     conn.commit(); conn.close()
 
 def get_quick_notes(uid, limit=10):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute(
         "SELECT note, date, created_at FROM quick_notes WHERE user_id=? ORDER BY id DESC LIMIT ?",
         (uid, limit)).fetchall()
@@ -9368,13 +9390,13 @@ def get_kcal_today(uid):
 # ─────────────────────────────────────────
 
 def log_exercise_weight(uid, exercise, weight_kg, reps, sets):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     conn.execute("INSERT INTO workout_weights (user_id,exercise,weight_kg,reps,sets,date) VALUES (?,?,?,?,?,?)",
                  (uid, exercise, weight_kg, reps, sets, now_samara().strftime("%Y-%m-%d")))
     conn.commit(); conn.close()
 
 def get_all_exercises(uid):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute("SELECT DISTINCT exercise FROM workout_weights WHERE user_id=? ORDER BY exercise",
                         (uid,)).fetchall()
     conn.close()
@@ -9386,7 +9408,7 @@ def get_all_exercises(uid):
 
 def log_wellbeing(uid, mood, energy, stress):
     today = now_samara().strftime("%Y-%m-%d")
-    conn  = sqlite3.connect("weight_tracker.db")
+    conn  = sqlite3.connect(DB_PATH)
     ex    = conn.execute("SELECT id FROM wellbeing WHERE user_id=? AND date=?", (uid, today)).fetchone()
     if ex:
         conn.execute("UPDATE wellbeing SET mood=?,energy=?,stress=? WHERE id=?",
@@ -9397,7 +9419,7 @@ def log_wellbeing(uid, mood, energy, stress):
     conn.commit(); conn.close()
 
 def get_wellbeing_history(uid, limit=7):
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute("SELECT mood,energy,stress,date FROM wellbeing WHERE user_id=? ORDER BY id DESC LIMIT ?",
                         (uid, limit)).fetchall()
     conn.close()
@@ -9885,7 +9907,7 @@ def build_best_day_stats(uid):
         except Exception:
             pass
     # Ккал по дням недели
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     try:
         rows = conn.execute(
             "SELECT date, SUM(kcal) FROM food_diary WHERE user_id=? AND date >= date('now','-90 days') GROUP BY date",
@@ -9917,7 +9939,7 @@ def get_top_products_week(uid, limit=5):
     """Топ продуктов по частоте использования за последние 7 дней"""
     from datetime import date as _date, timedelta as _td
     week_ago = (_date.today() - _td(days=7)).isoformat()
-    conn = sqlite3.connect("weight_tracker.db")
+    conn = sqlite3.connect(DB_PATH)
     rows = conn.execute(
         "SELECT product, COUNT(*) as cnt, SUM(kcal) as total_kcal "
         "FROM food_diary WHERE user_id=? AND date >= ? "
@@ -12200,7 +12222,7 @@ def reminder_worker():
                         continue
                     # Смотрим последнюю запись воды
                     today = now.strftime("%Y-%m-%d")
-                    conn = sqlite3.connect("weight_tracker.db")
+                    conn = sqlite3.connect(DB_PATH)
                     last_row = conn.execute(
                         "SELECT created_at FROM water_ml_log WHERE user_id=? AND date=? ORDER BY id DESC LIMIT 1",
                         (uid, today)).fetchone()
@@ -12861,6 +12883,16 @@ def backup_scheduler_worker():
 def handle_callback(call):
     cid = call.message.chat.id
     data = call.data
+    try:
+        _handle_callback_inner(call, cid, data)
+    except Exception as e:
+        logger.error(f"handle_callback error cid={cid} data={data!r}: {e}", exc_info=True)
+        try:
+            bot.answer_callback_query(call.id, "⚠️ Ошибка, попробуй ещё раз")
+        except Exception:
+            pass
+
+def _handle_callback_inner(call, cid, data):
 
     # ── Открытие рецепта из рациона ──
     if data.startswith("recipe:"):
@@ -13097,7 +13129,7 @@ def handle_callback(call):
         bot.send_message(cid, build_partner_comparison(cid), parse_mode="Markdown")
 
     elif data == "partner_unlink":
-        conn = sqlite3.connect("weight_tracker.db")
+        conn = sqlite3.connect(DB_PATH)
         conn.execute("DELETE FROM partner_links WHERE user_id=?", (cid,))
         conn.commit(); conn.close()
         bot.answer_callback_query(call.id, "Партнёр отвязан")
@@ -13366,7 +13398,7 @@ def handle_callback(call):
     # ── Заметки: выполнено ──
     elif data.startswith("note_done:"):
         nid = int(data.split(":")[1])
-        conn = sqlite3.connect("weight_tracker.db")
+        conn = sqlite3.connect(DB_PATH)
         conn.execute("UPDATE quick_notes SET done=1 WHERE id=?", (nid,))
         conn.commit(); conn.close()
         bot.answer_callback_query(call.id, "✅ Выполнено!")
@@ -13380,7 +13412,7 @@ def handle_callback(call):
 
     # ── Заметки: очистить выполненные ──
     elif data == "notes_clear":
-        conn = sqlite3.connect("weight_tracker.db")
+        conn = sqlite3.connect(DB_PATH)
         conn.execute("DELETE FROM quick_notes WHERE user_id=? AND done=1", (cid,))
         conn.commit(); conn.close()
         bot.answer_callback_query(call.id, "🗑️ Очищено")
@@ -13532,7 +13564,7 @@ def handle_callback(call):
             f_fat  = float(parts[4]) if parts[4] else 0
             f_carb = float(parts[5]) if parts[5] else 0
             today  = date.today().isoformat()
-            conn = sqlite3.connect("weight_tracker.db")
+            conn = sqlite3.connect(DB_PATH)
             conn.execute("INSERT INTO food_diary (user_id, meal, product, grams, kcal, date) VALUES (?,?,?,?,?,?)",
                          (cid, "snack", f_name, 0, f_kcal, today))
             conn.commit(); conn.close()
@@ -13570,7 +13602,7 @@ def handle_callback(call):
     # ── Еда: подтверждение удаления ──
     elif data.startswith("food_del_confirm:"):
         food_id = int(data.split(":")[1])
-        conn = sqlite3.connect("weight_tracker.db")
+        conn = sqlite3.connect(DB_PATH)
         last = conn.execute("SELECT product, grams, kcal FROM food_diary WHERE id=?", (food_id,)).fetchone()
         conn.execute("DELETE FROM food_diary WHERE id=?", (food_id,))
         conn.commit(); conn.close()
@@ -14017,6 +14049,16 @@ def handle_voice(message):
 def router(message):
     cid  = message.chat.id
     text = message.text.strip() if message.text else ""
+    try:
+        _router_inner(message, cid, text)
+    except Exception as e:
+        logger.error(f"router error cid={cid} text={text!r}: {e}", exc_info=True)
+        try:
+            bot.send_message(cid, "⚠️ Что-то пошло не так. Попробуй ещё раз.", reply_markup=main_menu(cid))
+        except Exception:
+            pass
+
+def _router_inner(message, cid, text):
     state, extra = get_state(cid)
     if text == "❌ Отмена":
         set_state(cid, "idle")
@@ -14247,7 +14289,7 @@ def router(message):
             return
         from datetime import timedelta
         yesterday = (now_samara() - timedelta(days=1)).strftime("%Y-%m-%d")
-        conn = sqlite3.connect("weight_tracker.db")
+        conn = sqlite3.connect(DB_PATH)
         conn.execute("INSERT INTO weights (user_id, weight_value, date) VALUES (?,?,?)", (cid, w, yesterday))
         conn.commit(); conn.close()
         set_state(cid, "idle")
@@ -14265,7 +14307,7 @@ def router(message):
         except Exception:
             bot.send_message(cid, "Введи число, например: *105.7*", parse_mode="Markdown")
             return
-        conn = sqlite3.connect("weight_tracker.db")
+        conn = sqlite3.connect(DB_PATH)
         # Обновляем последнюю запись за эту дату
         conn.execute(
             "UPDATE weights SET weight_value=? WHERE user_id=? AND date=? AND id=(SELECT MAX(id) FROM weights WHERE user_id=? AND date=?)",
@@ -14455,7 +14497,7 @@ def router(message):
         try:
             s = int(text.replace(" ", "").replace(",", "")); assert 0 < s < 100000
             yesterday = (now_samara() - timedelta(days=1)).strftime("%Y-%m-%d")
-            conn = sqlite3.connect("weight_tracker.db")
+            conn = sqlite3.connect(DB_PATH)
             conn.execute("INSERT INTO steps (user_id, step_count, date) VALUES (?,?,?)", (cid, s, yesterday))
             conn.commit(); conn.close()
             set_state(cid, "idle")
@@ -14949,7 +14991,7 @@ def router(message):
         if text:
             # Берём последние записи дневника сегодня как содержимое шаблона
             today = now_samara().date().strftime("%Y-%m-%d")
-            conn = sqlite3.connect("weight_tracker.db")
+            conn = sqlite3.connect(DB_PATH)
             rows = conn.execute(
                 "SELECT food_name, calories FROM food_diary WHERE user_id=? AND date=? AND calories > 0 ORDER BY id DESC LIMIT 10",
                 (cid, today)).fetchall()
@@ -15524,7 +15566,7 @@ def router(message):
             if text == f"✅ Принял {name} {dose}":
                 taken_map = get_medications_taken_today(cid)
                 if mid not in taken_map:
-                    conn = sqlite3.connect("weight_tracker.db"); c = conn.cursor()
+                    conn = sqlite3.connect(DB_PATH); c = conn.cursor()
                     from datetime import datetime as _dt_med
                     c.execute("INSERT INTO medication_log (user_id, med_id, taken_at) VALUES (?,?,?)",
                               (cid, mid, _dt_med.now().isoformat()))
@@ -15797,7 +15839,7 @@ def router(message):
         if text == "❌ Отмена":
             set_state(cid, "idle"); bot.send_message(cid, "Закрыто.", reply_markup=main_menu(cid)); return
         if text == "▶️ Начать кардио":
-            conn_cc = sqlite3.connect("weight_tracker.db")
+            conn_cc = sqlite3.connect(DB_PATH)
             conn_cc.execute("""CREATE TABLE IF NOT EXISTS cardio_sessions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
                 start_time TEXT, end_time TEXT, minutes INTEGER)""")
@@ -15811,7 +15853,7 @@ def router(message):
             bot.send_message(cid, "🏃 *Кардио начато!* Удачи!\n\nНажми Остановить когда закончишь.", parse_mode="Markdown", reply_markup=kb_stop)
             return
         if text == "⏹ Остановить кардио":
-            conn_cc2 = sqlite3.connect("weight_tracker.db")
+            conn_cc2 = sqlite3.connect(DB_PATH)
             active2 = conn_cc2.execute(
                 "SELECT id, start_time FROM cardio_sessions WHERE user_id=? AND end_time IS NULL", (cid,)).fetchone()
             if active2:
@@ -17222,7 +17264,7 @@ def router(message):
 
     # ── Корреляции ──
     elif text == "🔬 Корреляции":
-        bot.send_message(cid, build_correlations_report(cid), parse_mode="Markdown")
+        send_long(cid, build_correlations_report(cid), parse_mode="Markdown")
 
     # ── Обхваты ──
     elif text == "📏 Обхваты":
@@ -17236,7 +17278,7 @@ def router(message):
 
     # ── Инфографика прогресса ──
     elif text == "📈 Инфографика":
-        bot.send_message(cid, build_progress_infographic(cid), parse_mode="Markdown")
+        send_long(cid, build_progress_infographic(cid), parse_mode="Markdown")
 
     # ── Прогноз по неделям ──
     elif text == "📅 Прогноз по неделям":
@@ -17307,7 +17349,7 @@ def router(message):
     # ── Кардио таймер ──
     elif text == "🏃 Кардио таймер":
         # Проверяем есть ли активная сессия
-        conn = sqlite3.connect("weight_tracker.db")
+        conn = sqlite3.connect(DB_PATH)
         active = conn.execute(
             "SELECT id, start_time FROM cardio_sessions WHERE user_id=? AND end_time IS NULL",
             (cid,)).fetchone()
@@ -18047,7 +18089,7 @@ def router(message):
     elif text == "↩️ Удалить последнее":
         # Показываем подтверждение перед удалением
         today = now_samara().strftime("%Y-%m-%d")
-        conn = sqlite3.connect("weight_tracker.db")
+        conn = sqlite3.connect(DB_PATH)
         last = conn.execute(
             "SELECT id, product, grams, kcal FROM food_diary WHERE user_id=? AND date=? ORDER BY id DESC LIMIT 1",
             (cid, today)).fetchone()
@@ -18267,13 +18309,13 @@ def router(message):
             remain_str = f"\n\n🎯 Осталось: *{remain} ккал* из *{day_norm}*" if day_norm else ""
             bar_filled = min(10, round(total_kcal / day_norm * 10)) if day_norm else 0
             bar = "🟩" * bar_filled + "⬜" * (10 - bar_filled)
-            bot.send_message(cid,
+            send_long(cid,
                 f"📊 *ДНЕВНИК ПИТАНИЯ — СЕГОДНЯ*\n\n"
                 f"{lines}\n\n"
                 f"─────────────\n"
                 f"🔥 Итого: *{total_kcal} ккал*{remain_str}\n"
                 f"{bar}",
-                parse_mode="Markdown", reply_markup=main_menu(cid))
+                reply_markup=main_menu(cid))
 
     # ── Умный выбор блюда ──
     elif text == "🍴 Выбрать блюдо":
@@ -18343,7 +18385,7 @@ def router(message):
 
     # ── 8-недельная программа ──
     elif text == "📅 Программа на 8 нед":
-        bot.send_message(cid, build_8week_program(cid), parse_mode="Markdown")
+        send_long(cid, build_8week_program(cid), parse_mode="Markdown")
 
     # ── ИИ-анализ недели ──
     elif text == "🤖 ИИ-анализ недели":
