@@ -12255,14 +12255,14 @@ def reminder_worker():
                             sent_today.add(med_remind_key)
                             taken = get_medications_taken_today(uid)
                             if not taken.get(mid):
-                                kb_med = types.InlineKeyboardMarkup()
-                                kb_med.add(types.InlineKeyboardButton(
-                                    f"✅ Принял {name}", callback_data=f"med_take:{mid}"))
+                                kb_med_notif = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=1)
+                                kb_med_notif.add(types.KeyboardButton(f"✅ Принял {name} {dose}"))
+                                kb_med_notif.add(types.KeyboardButton("❌ Отмена"))
                                 bot.send_message(uid,
                                     f"💊 *Напоминание о лекарстве*\n\n"
                                     f"Время принять: *{name}* {dose}\n"
                                     f"🕐 {schedule_time}",
-                                    parse_mode="Markdown", reply_markup=kb_med)
+                                    parse_mode="Markdown", reply_markup=kb_med_notif)
             except Exception:
                 pass
 
@@ -12995,9 +12995,7 @@ def handle_callback(call):
         name = data[9:]
         bot.answer_callback_query(call.id)
         text_ss = build_superset_text(name)
-        # Кнопка добавить в избранное
-        kb_ss = types.InlineKeyboardMarkup()
-        bot.send_message(cid, text_ss, parse_mode="Markdown", reply_markup=kb_ss,
+        bot.send_message(cid, text_ss, parse_mode="Markdown", reply_markup=main_menu(cid),
                          disable_web_page_preview=True)
 
     # ── Напоминания: добавить ──
@@ -13033,25 +13031,18 @@ def handle_callback(call):
         save_profile(cid, home_workouts=mode)
         labels = {0: "🏋️ Только зал", 1: "🏠+🏋️ Зал + домашние", 2: "🏠 Только домашние"}
         bot.answer_callback_query(call.id, f"✅ {labels[mode]}")
-        kb_hw = types.InlineKeyboardMarkup()
-        kb_hw.add(
-            types.InlineKeyboardButton("🏋️ Только зал" + (" ✅" if mode==0 else ""), callback_data="hw_mode:0"),
-            types.InlineKeyboardButton("🏠+🏋️ Зал + дома" + (" ✅" if mode==1 else ""), callback_data="hw_mode:1"),
-        )
-        kb_hw.add(types.InlineKeyboardButton("🏠 Только дома" + (" ✅" if mode==2 else ""), callback_data="hw_mode:2"))
-        try:
-            bot.edit_message_reply_markup(cid, call.message.message_id, reply_markup=kb_hw)
-        except Exception:
-            pass
+        bot.send_message(cid, f"✅ Режим сохранён: *{labels[mode]}*",
+                         parse_mode="Markdown", reply_markup=main_menu(cid))
 
     # ── Кардио: старт/стоп ──
     elif data == "cardio_start":
         start_cardio_timer(cid)
         bot.answer_callback_query(call.id, "▶️ Начато!")
-        kb = types.InlineKeyboardMarkup()
-        kb.add(types.InlineKeyboardButton("⏹ Остановить", callback_data="cardio_stop"))
-        bot.edit_message_text("🏃 *Кардио идёт!* Нажми Остановить когда закончишь.",
-                              cid, call.message.message_id, parse_mode="Markdown", reply_markup=kb)
+        kb_cardio = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=1)
+        kb_cardio.add(types.KeyboardButton("⏹ Остановить кардио"))
+        set_state(cid, "cardio_running")
+        bot.send_message(cid, "🏃 *Кардио идёт!* Нажми «⏹ Остановить кардио» когда закончишь.",
+                         parse_mode="Markdown", reply_markup=kb_cardio)
 
     elif data == "cardio_stop":
         result = stop_cardio_timer(cid)
@@ -13077,19 +13068,15 @@ def handle_callback(call):
         name = data[8:]
         delete_meal_template(cid, name)
         bot.answer_callback_query(call.id, "🗑 Удалено")
-        kb_tpl = types.InlineKeyboardMarkup()
+        kb_tpl2 = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=1)
         for tname, items in get_meal_templates(cid):
             total = sum(c for _, c in items)
-            kb_tpl.add(
-                types.InlineKeyboardButton(f"▶️ {tname} ({total}ккал)", callback_data=f"tpl_apply:{tname}"),
-                types.InlineKeyboardButton("🗑", callback_data=f"tpl_del:{tname}")
-            )
-        kb_tpl.add(types.InlineKeyboardButton("➕ Создать шаблон", callback_data="tpl_create"))
-        try:
-            bot.edit_message_text(build_templates_menu(cid), cid, call.message.message_id,
-                                  parse_mode="Markdown", reply_markup=kb_tpl)
-        except Exception:
-            pass
+            kb_tpl2.add(types.KeyboardButton(f"▶️ {tname} ({total} ккал)"))
+            kb_tpl2.add(types.KeyboardButton(f"🗑 Удалить: {tname}"))
+        kb_tpl2.add(types.KeyboardButton("➕ Создать шаблон"))
+        kb_tpl2.add(types.KeyboardButton("❌ Закрыть шаблоны"))
+        set_state(cid, "templates_menu")
+        bot.send_message(cid, build_templates_menu(cid), parse_mode="Markdown", reply_markup=kb_tpl2)
 
     elif data == "tpl_create":
         bot.answer_callback_query(call.id)
@@ -13139,11 +13126,12 @@ def handle_callback(call):
                              parse_mode="Markdown", reply_markup=cancel_menu())
         elif val == "choose_drink":
             # Показываем тот же экран выбора напитка
-            kb_drink2 = types.InlineKeyboardMarkup(row_width=1)
-            for emoji, label, dtype, hint in DRINK_MENU:
-                kb_drink2.add(types.InlineKeyboardButton(
-                    f"{emoji} {label} — {hint}", callback_data=f"water_drink_sel:{dtype}"))
-            kb_drink2.add(types.InlineKeyboardButton("↩️ Отменить последнее", callback_data="water_ml:undo"))
+            kb_drink2 = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=1)
+            for emoji_d, label_d, dtype_d, hint_d in DRINK_MENU:
+                kb_drink2.add(types.KeyboardButton(f"{emoji_d} {label_d}"))
+            kb_drink2.add(types.KeyboardButton("↩️ Отменить последнее"))
+            kb_drink2.add(types.KeyboardButton("❌ Закрыть воду"))
+            set_state(cid, "water_drink_menu")
             bot.send_message(cid, "☕ *Что пьёшь?* Выбери напиток:", parse_mode="Markdown", reply_markup=kb_drink2)
         elif val == "undo":
             if delete_last_water_entry(cid):
@@ -13179,23 +13167,6 @@ def handle_callback(call):
                 bot.send_message(cid, status_text, parse_mode="Markdown")
 
     # ── Вес: редактировать последнюю запись ──
-    elif data.startswith("water_drink_sel:"):
-        dtype = data.split(":", 1)[1]
-        bot.answer_callback_query(call.id)
-        emoji = DRINK_EMOJI.get(dtype, "💧")
-        coef = DRINK_HYDRATION.get(dtype, 1.0)
-        # Показываем кнопки объёма для выбранного напитка
-        kb_vol = types.InlineKeyboardMarkup(row_width=2)
-        volumes = [150, 200, 250, 300, 350, 400, 500]
-        for v in volumes:
-            eq = round(v * coef)
-            label = f"{v} мл" if coef == 1.0 else f"{v} мл (~{eq} мл воды)"
-            kb_vol.add(types.InlineKeyboardButton(label, callback_data=f"water_ml:{v}:{dtype}"))
-        kb_vol.add(types.InlineKeyboardButton("✏️ Своё количество мл", callback_data=f"water_ml:custom:{dtype}"))
-        kb_vol.add(types.InlineKeyboardButton("◀️ Назад к напиткам", callback_data="water_ml:choose_drink"))
-        bot.send_message(cid,
-            f"{emoji} *{dtype.capitalize()}*\n\nСколько выпил?",
-            parse_mode="Markdown", reply_markup=kb_vol)
 
     elif data.startswith("weight_edit_last:"):
         bot.answer_callback_query(call.id)
@@ -13220,9 +13191,9 @@ def handle_callback(call):
                 (cid, today, float(w_val)))
             conn.commit(); conn.close()
             bot.answer_callback_query(call.id, "↩️ Запись удалена!")
-            bot.edit_message_text(
+            bot.send_message(cid,
                 f"↩️ Запись веса *{w_val} кг* удалена.\n\nВнеси правильное значение через *⚖️ Внести вес*.",
-                cid, call.message.message_id, parse_mode="Markdown")
+                parse_mode="Markdown", reply_markup=main_menu(cid))
         except Exception as e:
             bot.answer_callback_query(call.id, "❌ Не удалось удалить")
 
@@ -13230,9 +13201,9 @@ def handle_callback(call):
         w_old = data.split(":")[1]
         set_state(cid, "weight_edit_new", extra=w_old)
         bot.answer_callback_query(call.id)
-        bot.edit_message_text(
+        bot.send_message(cid,
             f"✏️ *Изменить вес {w_old} кг*\n\nВведи правильное значение (например: *74.5*):",
-            cid, call.message.message_id, parse_mode="Markdown")
+            parse_mode="Markdown", reply_markup=cancel_menu())
 
     # ── Шаги: быстрые кнопки ──
     elif data.startswith("steps_add:"):
@@ -13290,15 +13261,17 @@ def handle_callback(call):
             ml_options = [200, 250, 300, 400, 500]
         else:
             ml_options = [200, 300, 500, 750, 1000]
-        kb_ml = types.InlineKeyboardMarkup(row_width=3)
+        kb_ml2 = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=3)
         for ml_val in ml_options:
             water_eq = round(ml_val * coef)
-            suffix = f" = {water_eq}мл💧" if coef < 1.0 else " 💧"
-            kb_ml.add(types.InlineKeyboardButton(f"{ml_val} мл{suffix}", callback_data=f"water_ml:{ml_val}:{drink_type}"))
-        kb_ml.add(types.InlineKeyboardButton("✏️ Своё количество мл", callback_data=f"water_ml:custom:{drink_type}"))
+            suffix = f"={water_eq}💧" if coef < 1.0 else "💧"
+            kb_ml2.add(types.KeyboardButton(f"🥤 {ml_val} мл {suffix} {drink_type}"))
+        kb_ml2.add(types.KeyboardButton("✏️ Своё мл"))
+        kb_ml2.add(types.KeyboardButton("❌ Закрыть воду"))
         hint_line = f"\n_Засчитается {coef_pct}% от объёма_" if coef < 1.0 else "\n_Засчитается 100% — как вода_ ✅"
+        set_state(cid, "water_vol_drink_menu", extra=drink_type)
         bot.send_message(cid, f"{emoji} *{drink_type.capitalize()}* — сколько выпил?{hint_line}",
-                         parse_mode="Markdown", reply_markup=kb_ml)
+                         parse_mode="Markdown", reply_markup=kb_ml2)
 
     # ── Штрихкод: добавить в дневник ──
     elif data.startswith("barcode_add:"):
@@ -13354,15 +13327,15 @@ def handle_callback(call):
         bot.answer_callback_query(call.id)
         if chosen == correct:
             add_xp(cid, 5)
-            bot.send_message(cid, f"✅ *Правильно!* {correct} ккал\n\n+5 XP 🎉\n\nЕщё раз?",
-                             parse_mode="Markdown",
-                             reply_markup=types.InlineKeyboardMarkup().add(
-                                 types.InlineKeyboardButton("🎮 Новый вопрос", callback_data="quiz_new")))
+            msg_q, kb_quiz_new, correct_new = build_kcal_quiz_message(cid)
+            set_state(cid, "quiz_menu", extra=str(correct_new))
+            bot.send_message(cid, f"✅ *Правильно!* {correct} ккал\n\n+5 XP 🎉\n\n{msg_q}",
+                             parse_mode="Markdown", reply_markup=kb_quiz_new)
         else:
-            bot.send_message(cid, f"❌ Неверно! Правильный ответ: *{correct} ккал*\n\nПопробуй ещё!",
-                             parse_mode="Markdown",
-                             reply_markup=types.InlineKeyboardMarkup().add(
-                                 types.InlineKeyboardButton("🎮 Новый вопрос", callback_data="quiz_new")))
+            msg_q, kb_quiz_new, correct_new = build_kcal_quiz_message(cid)
+            set_state(cid, "quiz_menu", extra=str(correct_new))
+            bot.send_message(cid, f"❌ Неверно! Правильный ответ: *{correct} ккал*\n\nПопробуй ещё!\n\n{msg_q}",
+                             parse_mode="Markdown", reply_markup=kb_quiz_new)
 
     # ── Мини-игра: новый вопрос (legacy callback) ──
     elif data == "quiz_new":
@@ -13510,10 +13483,7 @@ def handle_callback(call):
         start_fasting(cid, protocol)
         bot.answer_callback_query(call.id, f"⏳ Голодание {protocol} начато!")
         msg, kb_if = build_fasting_status(cid)
-        try:
-            bot.edit_message_text(msg, cid, call.message.message_id, parse_mode="Markdown", reply_markup=kb_if)
-        except Exception:
-            bot.send_message(cid, msg, parse_mode="Markdown", reply_markup=kb_if)
+        bot.send_message(cid, msg, parse_mode="Markdown", reply_markup=kb_if)
 
     elif data == "if_stop":
         stop_fasting(cid)
@@ -13531,10 +13501,7 @@ def handle_callback(call):
         info = ALCOHOL_UNITS.get(drink_key, {})
         bot.answer_callback_query(call.id, f"✅ {info.get('label', drink_key)}")
         msg, kb_alc = build_alcohol_menu(cid)
-        try:
-            bot.edit_message_text(msg, cid, call.message.message_id, parse_mode="Markdown", reply_markup=kb_alc)
-        except Exception:
-            bot.send_message(cid, msg, parse_mode="Markdown", reply_markup=kb_alc)
+        bot.send_message(cid, msg, parse_mode="Markdown", reply_markup=kb_alc)
 
     elif data == "alcohol_history":
         bot.answer_callback_query(call.id)
@@ -13630,11 +13597,11 @@ def handle_callback(call):
             grams_fav = float(parts_fav[2])
             kcal_p_fav = KCAL_PER_100G.get(product_fav, 0)
             kcal_fav = round(kcal_p_fav * grams_fav / 100)
-            # Ask which meal to add to
-            kb_meal = types.InlineKeyboardMarkup(row_width=2)
+            kb_meal = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
             for meal_opt in ["🍳 Завтрак", "🍗 Обед", "🍎 Полдник", "🌙 Ужин", "🍵 Перекус"]:
-                kb_meal.add(types.InlineKeyboardButton(
-                    meal_opt, callback_data=f"fav_meal:{product_fav}:{grams_fav}:{meal_opt}"))
+                kb_meal.add(types.KeyboardButton(meal_opt))
+            kb_meal.add(types.KeyboardButton("❌ Отмена"))
+            set_state(cid, "fav_meal_select", extra=f"{product_fav}:{grams_fav}")
             bot.answer_callback_query(call.id)
             bot.send_message(cid,
                 f"⭐ *{product_fav.capitalize()}* {grams_fav}г = {kcal_fav} ккал\n\nВ какой приём добавить?",
@@ -13643,23 +13610,8 @@ def handle_callback(call):
             bot.answer_callback_query(call.id, "❌ Ошибка")
 
     elif data.startswith("fav_meal:"):
-        parts_fm = data.split(":")
-        if len(parts_fm) >= 4:
-            product_fm = parts_fm[1]
-            grams_fm = float(parts_fm[2])
-            meal_fm = parts_fm[3]
-            kcal_p_fm = KCAL_PER_100G.get(product_fm, 0)
-            kcal_fm = round(kcal_p_fm * grams_fm / 100)
-            add_food_entry(cid, meal_fm, product_fm, grams_fm, kcal_fm)
-            add_food_favorite(cid, product_fm, grams_fm, kcal_p_fm)
-            total_fm = get_kcal_today(cid)
-            profile_fm = get_profile(cid)
-            target_fm = get_user_plan(cid, profile_fm)["calories"] if profile_fm else 2000
-            bot.answer_callback_query(call.id, f"✅ Добавлено в {meal_fm}")
-            bot.edit_message_text(
-                f"✅ Записано в *{meal_fm}*:\n{product_fm.capitalize()} {grams_fm}г = *{kcal_fm} ккал*\n\n"
-                f"🔥 Сегодня итого: *{total_fm} / {target_fm} ккал*",
-                cid, call.message.message_id, parse_mode="Markdown")
+        # legacy callback — now handled via state
+        bot.answer_callback_query(call.id)
 
     # ── Медикаменты: принял (legacy callback) ──
     elif data.startswith("med_take:"):
@@ -13677,10 +13629,7 @@ def handle_callback(call):
         label = CAFFEINE_ITEMS.get(item_key, {}).get("label", item_key)
         bot.answer_callback_query(call.id, f"☕ +{mg} мг кофеина")
         msg, kb_caf = build_caffeine_menu(cid)
-        try:
-            bot.edit_message_text(msg, cid, call.message.message_id, parse_mode="Markdown", reply_markup=kb_caf)
-        except Exception:
-            pass
+        bot.send_message(cid, msg, parse_mode="Markdown", reply_markup=kb_caf)
 
     # ── Энергия утро/вечер ──
     elif data.startswith("energy_m:") or data.startswith("energy_e:"):
@@ -13691,10 +13640,7 @@ def handle_callback(call):
         period_label = "утром" if period == "morning" else "вечером"
         bot.answer_callback_query(call.id, f"⚡ Энергия {period_label}: {level}/5")
         msg, kb_en = build_energy_menu(cid)
-        try:
-            bot.edit_message_text(msg, cid, call.message.message_id, parse_mode="Markdown", reply_markup=kb_en)
-        except Exception:
-            pass
+        bot.send_message(cid, msg, parse_mode="Markdown", reply_markup=kb_en)
 
     # ── Дневник самочувствия: теги ──
     elif data.startswith("wb_tag:"):
@@ -13775,11 +13721,7 @@ def handle_callback(call):
         result = build_cycle_info(cid)
         if isinstance(result, tuple):
             txt, kb_c = result
-            try:
-                bot.edit_message_text(txt, cid, call.message.message_id,
-                                      parse_mode="Markdown", reply_markup=kb_c)
-            except Exception:
-                bot.send_message(cid, txt, parse_mode="Markdown", reply_markup=kb_c)
+            bot.send_message(cid, txt, parse_mode="Markdown", reply_markup=kb_c)
 
     # ── Task #68: напоминания воды ──
     elif data.startswith("water_remind:"):
@@ -13824,21 +13766,19 @@ def handle_callback(call):
         labels = {0:"нет", 1:"лёгкая", 2:"средняя", 3:"сильная"}
         bot.answer_callback_query(call.id, f"{muscle_name}: {labels[new_level]}")
         txt, kb_sor = build_soreness_menu(cid)
-        try:
-            bot.edit_message_text(txt, cid, call.message.message_id,
-                                  parse_mode="Markdown", reply_markup=kb_sor)
-        except Exception:
-            bot.send_message(cid, txt, parse_mode="Markdown", reply_markup=kb_sor)
+        bot.send_message(cid, txt, parse_mode="Markdown", reply_markup=kb_sor)
 
     # ── Task #71: дневник сессии — настроение ──
     elif data.startswith("snote_mood:"):
         mood = int(data.split(":")[1])
         set_state(cid, "waiting_session_energy", extra={"mood": mood})
-        kb_en = types.InlineKeyboardMarkup(row_width=5)
-        kb_en.add(*[types.InlineKeyboardButton(f"{'⚡'*i} {i}", callback_data=f"snote_energy:{i}") for i in range(1, 6)])
+        kb_en2 = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=5)
+        for i in range(1, 6):
+            kb_en2.add(types.KeyboardButton(f"{'⚡'*i} {i}"))
+        kb_en2.add(types.KeyboardButton("❌ Отмена"))
         bot.answer_callback_query(call.id)
-        bot.send_message(cid, f"Настроение: {'😊'*mood}\n\nТеперь оцени уровень энергии:",
-                         parse_mode="Markdown", reply_markup=kb_en)
+        bot.send_message(cid, f"Настроение: {'😊'*mood}\n\nТеперь оцени уровень энергии (1–5):",
+                         parse_mode="Markdown", reply_markup=kb_en2)
 
     elif data.startswith("snote_energy:"):
         energy = int(data.split(":")[1])
@@ -13937,14 +13877,12 @@ def handle_photo(message):
             bot.send_message(cid, "🔍 Анализирую этикетку...")
             image_b64 = _b64.b64encode(image_bytes).decode("utf-8")
             result = analyze_label_photo_ai(cid, image_b64)
-            kb_label = types.InlineKeyboardMarkup(row_width=2)
-            kb_label.add(
-                types.InlineKeyboardButton("📷 Ещё одну", callback_data="scan_another_label"),
-                types.InlineKeyboardButton("✅ Готово", callback_data="close"))
+            kb_label = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
+            kb_label.add(types.KeyboardButton("📷 Ещё одну этикетку"))
+            kb_label.add(types.KeyboardButton("✅ Готово"))
+            set_state(cid, "label_result_menu")
             bot.send_message(cid, f"📷 *Состав продукта:*\n\n{result}",
                              parse_mode="Markdown", reply_markup=kb_label)
-            # state stays idle — scan_another_label callback re-activates waiting_label_photo
-            set_state(cid, "idle")
             return
 
         # Режим: анализ меню ресторана (Task #64)
@@ -13989,12 +13927,14 @@ def handle_photo(message):
             # Пытаемся вытащить ккал из ответа для кнопки "добавить в дневник"
             import re as _re
             kcal_match = _re.search(r"Калории.*?~?(\d+)", result)
-            kb_photo = types.InlineKeyboardMarkup()
+            kb_photo = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=1)
             if kcal_match:
                 kcal_val = int(kcal_match.group(1))
-                kb_photo.add(types.InlineKeyboardButton(
-                    f"📝 Записать ~{kcal_val} ккал в дневник",
-                    callback_data=f"add_to_diary:фото еды:{kcal_val}"))
+                kb_photo.add(types.KeyboardButton(f"📝 Записать ~{kcal_val} ккал в дневник"))
+                set_state(cid, "photo_food_confirm", extra=str(kcal_val))
+            else:
+                set_state(cid, "idle")
+            kb_photo.add(types.KeyboardButton("❌ Не записывать"))
             bot.send_message(cid, result, parse_mode="Markdown", reply_markup=kb_photo)
         else:
             bot.send_message(cid,
@@ -14056,9 +13996,10 @@ def handle_voice(message):
                 prod = parsed["product"]
                 grams = parsed["grams"]
                 kcal = round(KCAL_PER_100G[prod] * grams / 100)
-                kb_v = types.InlineKeyboardMarkup()
-                kb_v.add(types.InlineKeyboardButton("📝 Добавить в дневник",
-                    callback_data=f"add_to_diary:{prod}:{grams}"))
+                kb_v = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
+                kb_v.add(types.KeyboardButton("✅ Добавить в дневник"))
+                kb_v.add(types.KeyboardButton("❌ Не добавлять"))
+                set_state(cid, "voice_food_confirm", extra=f"{prod}:{grams}:{kcal}")
                 bot.send_message(cid,
                     f"🎤 *{prod}* {grams}г = *{kcal} ккал*\n\nДобавить в дневник питания?",
                     parse_mode="Markdown", reply_markup=kb_v)
@@ -14429,14 +14370,12 @@ def router(message):
             pass
 
         # Кнопки редактирования и отмены
-        kb_undo = types.InlineKeyboardMarkup(row_width=2)
-        kb_undo.add(
-            types.InlineKeyboardButton("✏️ Изменить", callback_data=f"weight_edit:{w}"),
-            types.InlineKeyboardButton("↩️ Удалить", callback_data=f"weight_undo:{w}")
-        )
-
+        kb_undo = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
+        kb_undo.add(types.KeyboardButton("✏️ Изменить вес"))
+        kb_undo.add(types.KeyboardButton("↩️ Удалить последний вес"))
+        kb_undo.add(types.KeyboardButton("✅ Всё верно"))
+        set_state(cid, "weight_post_entry", extra=str(w))
         bot.send_message(cid, resp, parse_mode="Markdown", reply_markup=kb_undo)
-        bot.send_message(cid, "👆 Нажми если ввёл неверно — или используй меню:", reply_markup=main_menu(cid))
 
         # Поздравление при достижении цели!
         if remain <= 0:
@@ -14744,15 +14683,15 @@ def router(message):
                 f"🔍 По запросу *{query}* ничего не найдено в истории питания.",
                 parse_mode="Markdown", reply_markup=main_menu(cid))
         else:
-            kb_search = types.InlineKeyboardMarkup(row_width=1)
-            for product, grams, kcal in results[:8]:
-                kb_search.add(types.InlineKeyboardButton(
-                    f"🍽 {product.capitalize()} {grams}г = {round(kcal)} ккал",
-                    callback_data=f"fav_add:{product}:{grams}"))
+            kb_search = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=1)
+            for product_s, grams_s, kcal_s in results[:8]:
+                kb_search.add(types.KeyboardButton(
+                    f"🍽 {product_s.capitalize()} {grams_s}г = {round(kcal_s)} ккал"))
+            kb_search.add(types.KeyboardButton("❌ Закрыть поиск"))
+            set_state(cid, "food_search_results")
             bot.send_message(cid,
                 f"🔍 *Результаты по '{query}':*\n\nНажми чтобы добавить в сегодняшний дневник:",
                 parse_mode="Markdown", reply_markup=kb_search)
-        set_state(cid, "idle")
         return
 
     # ── Калькулятор калорий ──
@@ -15349,11 +15288,10 @@ def router(message):
         exercises = parse_workout_text(text)
         preview = build_parsed_workout_preview(exercises)
         if exercises:
-            set_state(cid, "idle", extra={"exercises": exercises})
-            kb_wt = types.InlineKeyboardMarkup(row_width=2)
-            kb_wt.add(
-                types.InlineKeyboardButton("💾 Сохранить", callback_data="workout_save"),
-                types.InlineKeyboardButton("❌ Отмена", callback_data="close"))
+            set_state(cid, "workout_save_confirm", extra={"exercises": exercises})
+            kb_wt = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
+            kb_wt.add(types.KeyboardButton("💾 Сохранить тренировку"))
+            kb_wt.add(types.KeyboardButton("❌ Отмена"))
             bot.send_message(cid, preview, parse_mode="Markdown", reply_markup=kb_wt)
         else:
             bot.send_message(cid, preview, parse_mode="Markdown", reply_markup=cancel_menu())
@@ -15371,13 +15309,11 @@ def router(message):
                              parse_mode="Markdown", reply_markup=main_menu(cid))
         else:
             set_state(cid, "barcode_got_grams", extra=barcode + ":" + str(info['kcal']) + ":" + info['name'])
-            kb_bc = types.InlineKeyboardMarkup(row_width=3)
+            kb_bc = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=3)
             for g in [50, 100, 150, 200, 300]:
-                kb_bc.add(types.InlineKeyboardButton(
-                    f"{g}г = {round(info['kcal']*g/100)} ккал",
-                    callback_data=f"barcode_add:{barcode}:{g}:{info['name']}:{info['kcal']}"))
+                kb_bc.add(types.KeyboardButton(f"📦 {g}г = {round(info['kcal']*g/100)} ккал"))
+            kb_bc.add(types.KeyboardButton("❌ Отмена"))
             bot.send_message(cid, build_barcode_result(info), parse_mode="Markdown", reply_markup=kb_bc)
-            # state already set to barcode_got_grams above; don't reset to idle
             return
         set_state(cid, "idle")
         return
@@ -15652,6 +15588,23 @@ def router(message):
         return
 
     # ── Дневник сессии — настроение (ReplyKeyboard) ──
+    # ── Дневник сессии: энергия из callback (⚡⚡ n) ──
+    if state == "waiting_session_energy":
+        if text == "❌ Отмена":
+            set_state(cid, "idle"); bot.send_message(cid, "Закрыто.", reply_markup=main_menu(cid)); return
+        import re as _re_wse
+        m_wse = _re_wse.match(r'^⚡+ (\d)', text)
+        if m_wse:
+            energy_wse = int(m_wse.group(1))
+            extra_data_wse = extra if isinstance(extra, dict) else {}
+            mood_wse = extra_data_wse.get("mood", 3) if isinstance(extra_data_wse, dict) else 3
+            save_session_note(cid, mood_wse, energy_wse)
+            add_xp(cid, 5)
+            set_state(cid, "idle")
+            bot.send_message(cid, f"📓 Сессия записана!\nНастроение: {'😊'*mood_wse} | Энергия: {'⚡'*energy_wse}",
+                             reply_markup=menu_trenirovki())
+        return
+
     if state == "snote_mood":
         if text == "❌ Отмена":
             set_state(cid, "idle"); bot.send_message(cid, "Закрыто.", reply_markup=main_menu(cid)); return
@@ -16043,6 +15996,83 @@ def router(message):
         return
 
     # ── Вода — объём напитка (ReplyKeyboard) ──
+    # ── Кардио: идёт таймер ──
+    if state == "cardio_running":
+        if text in ("⏹ Остановить кардио", "❌ Отмена"):
+            result = stop_cardio_timer(cid)
+            set_state(cid, "idle")
+            if result:
+                minutes, kcal = result
+                bot.send_message(cid,
+                    f"⏹ *Кардио завершено!*\n\n⏱ Время: *{minutes} мин*\n🔥 Сожжено: *~{kcal} ккал*\n\n_Записано в дневник._",
+                    parse_mode="Markdown", reply_markup=main_menu(cid))
+                add_xp(cid, "cardio", 15)
+            else:
+                bot.send_message(cid, "Кардио остановлено.", reply_markup=main_menu(cid))
+            return
+        return
+
+    # ── Шаблоны еды — меню (ReplyKeyboard) ──
+    if state == "templates_menu":
+        if text in ("❌ Закрыть шаблоны", "❌ Отмена"):
+            set_state(cid, "idle"); bot.send_message(cid, "Закрыто.", reply_markup=main_menu(cid)); return
+        if text == "➕ Создать шаблон":
+            set_state(cid, "tpl_create_name")
+            bot.send_message(cid, "📋 Введи название шаблона (например: *«Мой завтрак»*):",
+                             parse_mode="Markdown", reply_markup=cancel_menu()); return
+        import re as _re_tpl
+        m_tpl_del = _re_tpl.match(r'^🗑 Удалить: (.+)$', text)
+        if m_tpl_del:
+            tname_del = m_tpl_del.group(1)
+            delete_meal_template(cid, tname_del)
+            kb_tpl3 = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=1)
+            for tname3, items3 in get_meal_templates(cid):
+                total3 = sum(c for _, c in items3)
+                kb_tpl3.add(types.KeyboardButton(f"▶️ {tname3} ({total3} ккал)"))
+                kb_tpl3.add(types.KeyboardButton(f"🗑 Удалить: {tname3}"))
+            kb_tpl3.add(types.KeyboardButton("➕ Создать шаблон"))
+            kb_tpl3.add(types.KeyboardButton("❌ Закрыть шаблоны"))
+            bot.send_message(cid, f"🗑 Шаблон *{tname_del}* удалён.", parse_mode="Markdown", reply_markup=kb_tpl3)
+            return
+        m_tpl_apply = _re_tpl.match(r'^▶️ (.+?) \(\d+ ккал\)$', text)
+        if m_tpl_apply:
+            tname_app = m_tpl_apply.group(1)
+            total_app = apply_meal_template(cid, tname_app)
+            set_state(cid, "idle")
+            bot.send_message(cid, f"✅ Шаблон *«{tname_app}»* добавлен в дневник — *{total_app} ккал*",
+                             parse_mode="Markdown", reply_markup=main_menu(cid))
+            return
+        return
+
+    # ── Вода: выбор объёма для конкретного напитка (из callback) ──
+    if state == "water_vol_drink_menu":
+        if text in ("❌ Закрыть воду", "❌ Отмена"):
+            set_state(cid, "idle"); bot.send_message(cid, "Закрыто.", reply_markup=main_menu(cid)); return
+        dtype_vd = extra if isinstance(extra, str) else "вода"
+        if text == "✏️ Своё мл":
+            set_state(cid, "waiting_water_ml", extra=dtype_vd)
+            bot.send_message(cid, "💧 Введи количество мл:", reply_markup=cancel_menu()); return
+        import re as _re_vd
+        m_vd = _re_vd.match(r'^🥤 (\d+) мл', text)
+        if m_vd:
+            ml_vd = int(m_vd.group(1))
+            add_water_ml(cid, ml_vd, dtype_vd)
+            coef_vd = DRINK_HYDRATION.get(dtype_vd, 1.0)
+            water_eq_vd = round(ml_vd * coef_vd)
+            emoji_vd = DRINK_EMOJI.get(dtype_vd, "💧")
+            note_vd = f" (засчитано {water_eq_vd} мл)" if coef_vd < 1.0 else ""
+            caf_per100_vd = DRINK_CAFFEINE_PER_100ML.get(dtype_vd, 0)
+            caf_note_vd = ""
+            if caf_per100_vd > 0:
+                caf_mg_vd = round(ml_vd * caf_per100_vd / 100)
+                if caf_mg_vd > 0:
+                    log_caffeine(cid, caf_mg_vd); caf_note_vd = f"\n☕ +{caf_mg_vd} мг кофеина засчитано"
+            set_state(cid, "idle")
+            bot.send_message(cid, build_water_ml_status(cid) + f"\n\n✅ {emoji_vd} +{ml_vd} мл{note_vd}{caf_note_vd}",
+                parse_mode="Markdown", reply_markup=main_menu(cid))
+            return
+        return
+
     if state == "water_vol_menu":
         if text in ("❌ Закрыть воду", "❌ Отмена"):
             set_state(cid, "idle"); bot.send_message(cid, "Закрыто.", reply_markup=main_menu(cid)); return
@@ -16088,6 +16118,145 @@ def router(message):
             set_state(cid, "idle")
             bot.send_message(cid, f"✅ *{product_fav.capitalize()}* {grams_fav}г добавлено в дневник!",
                 parse_mode="Markdown", reply_markup=main_menu(cid))
+            return
+        return
+
+    # ── Избранное: выбор приёма пищи (ReplyKeyboard) ──
+    if state == "fav_meal_select":
+        if text in ("❌ Отмена", "❌ Закрыть"):
+            set_state(cid, "idle"); bot.send_message(cid, "Отменено.", reply_markup=main_menu(cid)); return
+        meals_valid = ["🍳 Завтрак", "🍗 Обед", "🍎 Полдник", "🌙 Ужин", "🍵 Перекус"]
+        if text in meals_valid:
+            extra_fm = extra if isinstance(extra, str) else ""
+            parts_fm = extra_fm.split(":", 1)
+            if len(parts_fm) == 2:
+                product_fm = parts_fm[0]
+                grams_fm = float(parts_fm[1])
+                kcal_p_fm = KCAL_PER_100G.get(product_fm, 0)
+                kcal_fm = round(kcal_p_fm * grams_fm / 100)
+                add_food_entry(cid, text, product_fm, grams_fm, kcal_fm)
+                add_food_favorite(cid, product_fm, grams_fm, kcal_p_fm)
+                total_fm = get_kcal_today(cid)
+                profile_fm = get_profile(cid)
+                target_fm = get_user_plan(cid, profile_fm)["calories"] if profile_fm else 2000
+                set_state(cid, "idle")
+                bot.send_message(cid,
+                    f"✅ Записано в *{text}*:\n{product_fm.capitalize()} {grams_fm}г = *{kcal_fm} ккал*\n\n"
+                    f"🔥 Сегодня итого: *{total_fm} / {target_fm} ккал*",
+                    parse_mode="Markdown", reply_markup=main_menu(cid))
+            return
+        return
+
+    # ── Этикетка: меню после анализа ──
+    if state == "label_result_menu":
+        if text in ("✅ Готово", "❌ Отмена"):
+            set_state(cid, "idle"); bot.send_message(cid, "Закрыто.", reply_markup=main_menu(cid)); return
+        if text == "📷 Ещё одну этикетку":
+            set_state(cid, "waiting_label_photo")
+            bot.send_message(cid, "📷 Отправь фото следующей этикетки:", reply_markup=cancel_menu()); return
+        return
+
+    # ── Фото еды: подтверждение записи ккал ──
+    if state == "photo_food_confirm":
+        if text in ("❌ Не записывать", "❌ Отмена"):
+            set_state(cid, "idle"); bot.send_message(cid, "Не записано.", reply_markup=main_menu(cid)); return
+        import re as _re_pfc
+        m_pfc = _re_pfc.match(r'^📝 Записать ~?(\d+) ккал', text)
+        if m_pfc:
+            kcal_pfc = int(m_pfc.group(1))
+            add_food_diary(cid, "фото еды", 0, kcal_pfc)
+            set_state(cid, "idle")
+            bot.send_message(cid, f"✅ *~{kcal_pfc} ккал* записано в дневник!", parse_mode="Markdown", reply_markup=main_menu(cid))
+            return
+        return
+
+    # ── Голосовой ввод еды: подтверждение ──
+    if state == "voice_food_confirm":
+        if text in ("❌ Не добавлять", "❌ Отмена"):
+            set_state(cid, "idle"); bot.send_message(cid, "Не записано.", reply_markup=main_menu(cid)); return
+        if text == "✅ Добавить в дневник":
+            extra_vfc = extra if isinstance(extra, str) else ""
+            parts_vfc = extra_vfc.split(":")
+            if len(parts_vfc) >= 3:
+                prod_vfc = parts_vfc[0]
+                grams_vfc = int(parts_vfc[1])
+                kcal_vfc = int(parts_vfc[2])
+                log_meal_entry(cid, "🎤 Голос", prod_vfc, grams_vfc, kcal_vfc)
+                set_state(cid, "idle")
+                bot.send_message(cid, f"✅ *{prod_vfc}* {grams_vfc}г = *{kcal_vfc} ккал* — записано!",
+                                 parse_mode="Markdown", reply_markup=main_menu(cid))
+            return
+        return
+
+    # ── После ввода веса: редактировать / удалить ──
+    if state == "weight_post_entry":
+        w_pe = extra if isinstance(extra, str) else ""
+        if text in ("✅ Всё верно", "❌ Отмена"):
+            set_state(cid, "idle"); bot.send_message(cid, "Отлично! Вес сохранён.", reply_markup=main_menu(cid)); return
+        if text == "✏️ Изменить вес":
+            set_state(cid, "weight_edit_new", extra=w_pe)
+            bot.send_message(cid, f"✏️ Введи правильное значение (например: *74.5*):",
+                             parse_mode="Markdown", reply_markup=cancel_menu()); return
+        if text == "↩️ Удалить последний вес":
+            today_pe = now_samara().strftime("%Y-%m-%d")
+            conn_pe = sqlite3.connect(DB_PATH)
+            conn_pe.execute("DELETE FROM weights WHERE user_id=? AND date=? AND weight=? ORDER BY rowid DESC LIMIT 1",
+                            (cid, today_pe, float(w_pe)))
+            conn_pe.commit(); conn_pe.close()
+            set_state(cid, "idle")
+            bot.send_message(cid, f"↩️ Запись веса *{w_pe} кг* удалена.",
+                             parse_mode="Markdown", reply_markup=main_menu(cid)); return
+        return
+
+    # ── Поиск еды: результаты (ReplyKeyboard) ──
+    if state == "food_search_results":
+        if text in ("❌ Закрыть поиск", "❌ Отмена"):
+            set_state(cid, "idle"); bot.send_message(cid, "Закрыто.", reply_markup=main_menu(cid)); return
+        import re as _re_fsr
+        m_fsr = _re_fsr.match(r'^🍽 (.+?) (\d+)г = (\d+) ккал$', text)
+        if m_fsr:
+            prod_fsr = m_fsr.group(1).lower()
+            grams_fsr = int(m_fsr.group(2))
+            kcal_fsr = int(m_fsr.group(3))
+            add_food_diary(cid, prod_fsr, grams_fsr, kcal_fsr)
+            set_state(cid, "idle")
+            bot.send_message(cid, f"✅ *{prod_fsr.capitalize()}* {grams_fsr}г = *{kcal_fsr} ккал* — добавлено!",
+                             parse_mode="Markdown", reply_markup=main_menu(cid))
+            return
+        return
+
+    # ── Тренировка: подтверждение сохранения ──
+    if state == "workout_save_confirm":
+        if text in ("❌ Отмена", "❌ Закрыть"):
+            set_state(cid, "idle"); bot.send_message(cid, "Отменено.", reply_markup=menu_trenirovki()); return
+        if text == "💾 Сохранить тренировку":
+            extra_ws = extra if isinstance(extra, dict) else {}
+            exercises_ws = extra_ws.get("exercises", [])
+            if exercises_ws:
+                save_parsed_workout(cid, exercises_ws)
+                add_xp(cid, 30)
+                set_state(cid, "idle")
+                bot.send_message(cid, f"✅ Сохранено {len(exercises_ws)} упражнений! +30 XP 💪",
+                                 reply_markup=menu_trenirovki())
+            return
+        return
+
+    # ── Штрихкод: выбор граммовки ──
+    if state == "barcode_got_grams":
+        if text in ("❌ Отмена",):
+            set_state(cid, "idle"); bot.send_message(cid, "Отменено.", reply_markup=main_menu(cid)); return
+        import re as _re_bc
+        m_bc = _re_bc.match(r'^📦 (\d+)г = (\d+) ккал$', text)
+        if m_bc:
+            g_bc = int(m_bc.group(1))
+            kcal_bc = int(m_bc.group(2))
+            extra_bc = extra if isinstance(extra, str) else ""
+            parts_bc = extra_bc.split(":", 2)
+            name_bc = parts_bc[2] if len(parts_bc) >= 3 else "продукт"
+            add_food_diary(cid, name_bc, g_bc, kcal_bc)
+            set_state(cid, "idle")
+            bot.send_message(cid, f"✅ *{name_bc}* {g_bc}г = *{kcal_bc} ккал* — записано!",
+                             parse_mode="Markdown", reply_markup=main_menu(cid))
             return
         return
 
@@ -18055,13 +18224,11 @@ def router(message):
     elif text.startswith("📖 ") and text[2:] in RECIPES:
         dish = text[2:]
         card = build_recipe_card(dish, get_profile(cid))
-        kb_inline = types.InlineKeyboardMarkup()
-        kb_inline.add(
-            types.InlineKeyboardButton("➕ Добавить в дневник питания", callback_data=f"add_to_diary:{dish}"),
-            types.InlineKeyboardButton("🍽️ Открыть рацион", callback_data="open_ration"),
-        )
-        bot.send_message(cid, card, parse_mode="Markdown", reply_markup=kb_inline)
-        bot.send_message(cid, "⬆️ Что сделать с этим блюдом?", reply_markup=main_menu(cid))
+        kb_rec2 = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=1)
+        kb_rec2.add(types.KeyboardButton(f"➕ Добавить в дневник: {dish[:30]}"))
+        kb_rec2.add(types.KeyboardButton("❌ Закрыть рецепт"))
+        set_state(cid, "recipe_view", extra=dish)
+        bot.send_message(cid, card, parse_mode="Markdown", reply_markup=kb_rec2)
 
     # ── Дневник питания ──
     elif text == "📊 Дневник питания":
