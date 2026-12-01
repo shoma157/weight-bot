@@ -21,6 +21,7 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 DB_PATH = "weight_tracker.db"
+BOT_VERSION = "7"
 
 try:
     import pdfplumber
@@ -33,7 +34,9 @@ SAMARA_TZ = timezone(timedelta(hours=4))
 def now_samara():
     return datetime.now(SAMARA_TZ)
 
-TOKEN = os.environ.get("BOT_TOKEN", "8844022654:AAFZt7DXdHWoORHlGrFSi0rMyX7BUYBzUR8")
+TOKEN = os.environ.get("BOT_TOKEN")
+if not TOKEN:
+    raise RuntimeError("Переменная окружения BOT_TOKEN не задана! Запусти: export BOT_TOKEN=<твой_токен>")
 bot = telebot.TeleBot(TOKEN)
 
 # ─────────────────────────────────────────
@@ -12613,11 +12616,37 @@ def cmd_backup(message):
     except Exception as e:
         bot.send_message(cid, f"⚠️ CSV-экспорт не удался: {e}")
 
-@bot.message_handler(content_types=['document'])
+HELP_TEXT = (
+    "📖 *Список команд бота*\n\n"
+    "⚖️ *Вес и питание:*\n"
+    "`/w 95.5` — записать вес\n"
+    "`/water 500` — записать воду (мл)\n"
+    "`/s 8000` — записать шаги\n"
+    "`/today` или `/итог` — итог за сегодня\n"
+    "`/summary` — подробная сводка\n"
+    "`/compare` — сравнение недель\n\n"
+    "🏋️ *Тренировки:*\n"
+    "`/1rm` или `/orm` — калькулятор 1ПМ\n"
+    "`/hrv` — записать ЧСС/HRV\n\n"
+    "📋 *Прочее:*\n"
+    "`/note <текст>` — быстрая заметка\n"
+    "`/receipt` или `/chek` — сфотографировать чек\n"
+    "`/partner` — подключить партнёра\n"
+    "`/backup` — скачать бэкап базы данных\n"
+    "`/start` — главное меню\n"
+    "`/help` — это сообщение\n\n"
+    "💡 *Совет:* все основные функции доступны через кнопки меню!"
+)
+
 @bot.message_handler(commands=['start','help'])
 def send_welcome(message):
     cid = message.chat.id
     profile = get_profile(cid)
+
+    # Если явно вызвана /help — показать список команд
+    if message.text and message.text.strip().lower().startswith('/help'):
+        bot.send_message(cid, HELP_TEXT, parse_mode="Markdown", reply_markup=main_menu(cid))
+        return
 
     DISCLAIMER = (
         "⚠️ *Важная информация*\n\n"
@@ -18844,5 +18873,5 @@ if __name__ == '__main__':
     # Запуск фонового потока ежедневного бэкапа в 08:00 Самара
     t_backup=threading.Thread(target=backup_scheduler_worker,daemon=True)
     t_backup.start()
-    print("Бот v7 запущен! Самара UTC+4 | Напоминания | Полуфабрикаты | Читмил | График | Экспорт | Бэкап 08:00")
+    logger.info("Бот v%s запущен! Самара UTC+4 | Напоминания | Полуфабрикаты | Читмил | График | Экспорт | Бэкап 08:00", BOT_VERSION)
     bot.infinity_polling()
