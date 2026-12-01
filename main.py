@@ -4446,7 +4446,7 @@ def build_month_comparison(uid):
         "",
         f"_{prev_name}_ vs _{cur_name}_"
     ]
-    return "\`\`\`\n" + "\n".join(lines) + "\n\`\`\`"
+    return "```\n" + "\n".join(lines) + "\n```"
 
 
 # ══════════════════════════════════════════════════════
@@ -5167,7 +5167,7 @@ def build_muscle_recovery(uid):
         lines.append(f"{muscle:<10} [{bar}] {status}")
 
     lines.append("\n_Данные приблизительные, основаны на расписании_")
-    return "\`\`\`\n" + "\n".join(lines) + "\n\`\`\`"
+    return "```\n" + "\n".join(lines) + "\n```"
 
 
 # ══════════════════════════════════════════════════════
@@ -7290,7 +7290,7 @@ def build_compare_days_kcal(uid):
              f"{'Белки':<12} {y[1]:>8.0f} {t[1]:>8.0f} {diff(t[1],y[1]):>6}",
              f"{'Жиры':<12} {y[2]:>8.0f} {t[2]:>8.0f} {diff(t[2],y[2]):>6}",
              f"{'Углеводы':<12} {y[3]:>8.0f} {t[3]:>8.0f} {diff(t[3],y[3]):>6}"]
-    return "\`\`\`\n" + "\n".join(lines) + "\n\`\`\`"
+    return "```\n" + "\n".join(lines) + "\n```"
 
 # ── Избранные блюда (быстрый повтор) ───────────────────────
 def get_favorite_foods(uid, limit=10):
@@ -15755,8 +15755,8 @@ def _router_inner(message, cid, text):
             set_state(cid, "idle")
             bot.send_message(cid, "👫 Партнёр отвязан.", reply_markup=main_menu(cid)); return
         if text == "🔗 Подключить партнёра":
-            set_state(cid, "waiting_partner_code")
-            bot.send_message(cid, "👫 Введи ID партнёра или его реферальный код:", reply_markup=cancel_menu())
+            set_state(cid, "partner_link_code")
+            bot.send_message(cid, f"👫 *Подключить партнёра*\n\nТвой код: `PAIR{cid}`\n\nВведи код партнёра:", parse_mode="Markdown", reply_markup=cancel_menu())
         return
 
     # ── Челленджи — меню (ReplyKeyboard) ──
@@ -15813,8 +15813,8 @@ def _router_inner(message, cid, text):
         if text == "❌ Отмена":
             set_state(cid, "idle"); bot.send_message(cid, "Закрыто.", reply_markup=main_menu(cid)); return
         if text == "➕ Создать шаблон из дневника":
-            set_state(cid, "waiting_template_name")
-            bot.send_message(cid, "📋 Введи название шаблона:", reply_markup=cancel_menu()); return
+            set_state(cid, "tpl_create_name")
+            bot.send_message(cid, "📋 Введи название шаблона (например: *«Мой завтрак»*):", parse_mode="Markdown", reply_markup=cancel_menu()); return
         if text.startswith("▶️ Применить: "):
             tname = text[len("▶️ Применить: "):].rsplit(" (", 1)[0]
             apply_meal_template(cid, tname)
@@ -16397,11 +16397,11 @@ def _router_inner(message, cid, text):
         if text == "❌ Отмена":
             set_state(cid, "idle"); bot.send_message(cid, "Закрыто.", reply_markup=main_menu(cid)); return
         if text == "🎯 Изменить цель":
-            set_state(cid, "waiting_target_weight")
-            bot.send_message(cid, "🎯 Введи новый целевой вес (кг):", reply_markup=cancel_menu()); return
+            set_state(cid, "waiting_change_target")
+            bot.send_message(cid, "🎯 Введи новый целевой вес (кг), например: `85`:", parse_mode="Markdown", reply_markup=cancel_menu()); return
         if text == "⚖️ Изменить текущий вес":
-            set_state(cid, "waiting_curweight")
-            bot.send_message(cid, "⚖️ Введи текущий вес (кг):", reply_markup=cancel_menu()); return
+            set_state(cid, "waiting_change_curweight")
+            bot.send_message(cid, "⚖️ Введи текущий вес (кг), например: `92.5`:", parse_mode="Markdown", reply_markup=cancel_menu()); return
         return
 
     # ── Добавки — меню (ReplyKeyboard) ──
