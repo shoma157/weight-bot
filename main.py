@@ -4830,9 +4830,9 @@ def export_full_json(uid):
     conn = sqlite3.connect(DB_PATH)
     data = {}
     tables = [
-        ("weights", "SELECT date, weight FROM weights WHERE user_id=? ORDER BY date"),
+        ("weights", "SELECT date, weight_value FROM weights WHERE user_id=? ORDER BY date"),
         ("steps",   "SELECT date, step_count FROM steps WHERE user_id=? ORDER BY date"),
-        ("food_diary", "SELECT date, food_name, calories FROM food_diary WHERE user_id=? ORDER BY date"),
+        ("food_diary", "SELECT date, product, kcal FROM food_diary WHERE user_id=? ORDER BY date"),
         ("water_log",  "SELECT date, cups FROM water_log WHERE user_id=? ORDER BY date"),
         ("sleep_log",  "SELECT date, hours FROM sleep_log WHERE user_id=? ORDER BY date"),
         ("pressure_log", "SELECT date, systolic, diastolic, pulse FROM pressure_log WHERE user_id=? ORDER BY date"),
@@ -4945,8 +4945,8 @@ def apply_meal_template(uid, name):
             conn = sqlite3.connect(DB_PATH)
             for food_name, calories in items:
                 conn.execute(
-                    "INSERT INTO food_diary (user_id, date, food_name, calories) VALUES (?,?,?,?)",
-                    (uid, today, food_name, calories))
+                    "INSERT INTO food_diary (user_id, meal, product, grams, kcal, date) VALUES (?,?,?,?,?,?)",
+                    (uid, "обед", food_name, 0, calories, today))
             conn.commit(); conn.close()
             total = sum(c for _, c in items)
             return total
@@ -5216,8 +5216,8 @@ def stop_cardio_timer(uid):
     # Записываем в дневник
     today = end_dt.date().strftime("%Y-%m-%d")
     conn.execute(
-        "INSERT INTO food_diary (user_id, date, food_name, calories) VALUES (?,?,?,?)",
-        (uid, today, f"Кардио {minutes} мин", -kcal))
+        "INSERT INTO food_diary (user_id, meal, product, grams, kcal, date) VALUES (?,?,?,?,?,?)",
+        (uid, "кардио", f"Кардио {minutes} мин", 0, -kcal, today))
     conn.commit(); conn.close()
     return minutes, kcal
 
@@ -6084,7 +6084,7 @@ def import_health_csv(uid, file_bytes: bytes, source: str = "apple"):
                     conn = sqlite3.connect(DB_PATH)
                     ex = conn.execute("SELECT id FROM steps WHERE user_id=? AND date=?", (uid, date_str)).fetchone()
                     if not ex:
-                        conn.execute("INSERT INTO steps (user_id,steps,date) VALUES (?,?,?)", (uid, steps, date_str))
+                        conn.execute("INSERT INTO steps (user_id,step_count,date) VALUES (?,?,?)", (uid, steps, date_str))
                         conn.commit(); imported += 1
                     conn.close()
                 except Exception:
@@ -9248,8 +9248,8 @@ def build_compare_report(uid):
         return round(sum(vals)/len(vals)) if vals else None
 
     def get_weight_on(day):
-        r = conn.execute("SELECT weight FROM weights WHERE user_id=? AND date=? ORDER BY id DESC LIMIT 1",
-                         (uid, day)).fetchone()
+        r = conn.execute("SELECT weight_value FROM weights WHERE user_id=? AND date LIKE ? ORDER BY id DESC LIMIT 1",
+                         (uid, day + "%")).fetchone()
         return r[0] if r else None
 
     steps_this = avg_steps(this_days)
@@ -12414,24 +12414,24 @@ def reminder_worker():
 #  ХЭНДЛЕРЫ
 # ─────────────────────────────────────────
 
-@bot.message_handler(commands=['summary', 'today', 'итог'])
+@bot.message_handler(commands=['summary', 'today', 'итог', 'сводка', 'сегодня'])
 def cmd_summary(message):
     bot.send_message(message.chat.id, build_today_summary(message.chat.id), parse_mode="Markdown")
 
-@bot.message_handler(commands=['compare', 'сравнение', 'недели'])
+@bot.message_handler(commands=['compare', 'сравнение', 'недели', 'сравнить'])
 def cmd_compare(message):
     cid = message.chat.id
     report = build_compare_report(cid)
     bot.send_message(cid, report, parse_mode="Markdown")
 
-@bot.message_handler(commands=['receipt', 'chek'])
+@bot.message_handler(commands=['receipt', 'chek', 'чек'])
 def cmd_receipt(message):
     set_state(message.chat.id, "waiting_receipt_photo")
     bot.send_message(message.chat.id,
         "🧾 *Анализ чека*\n\nОтправь фото кассового чека — распознаю продукты и их калорийность.",
         parse_mode="Markdown", reply_markup=cancel_menu())
 
-@bot.message_handler(commands=['partner', 'pair'])
+@bot.message_handler(commands=['partner', 'pair', 'партнер', 'партнёр'])
 def cmd_partner(message):
     cid = message.chat.id
     partner_id = get_partner(cid)
@@ -12445,7 +12445,7 @@ def cmd_partner(message):
     set_state(cid, "partner_menu")
     bot.send_message(cid, build_partner_comparison(cid), parse_mode="Markdown", reply_markup=kb_pair)
 
-@bot.message_handler(commands=['note', 'заметка'])
+@bot.message_handler(commands=['note', 'заметка', 'заметки', 'запись'])
 def cmd_note(message):
     """/note текст — добавить быструю заметку"""
     cid = message.chat.id
@@ -12459,7 +12459,7 @@ def cmd_note(message):
     bot.send_message(cid, f"📝 Заметка добавлена:\n_{text_note}_\n\nПосмотреть все: *«📝 Заметки»*",
                      parse_mode="Markdown", reply_markup=main_menu(cid))
 
-@bot.message_handler(commands=['hrv'])
+@bot.message_handler(commands=['hrv', 'пульс', 'сердце'])
 def cmd_hrv(message):
     """/hrv 65 55 — записать HRV и пульс покоя"""
     cid = message.chat.id
@@ -12479,7 +12479,7 @@ def cmd_hrv(message):
         bot.send_message(cid, "💓 Введи HRV и пульс покоя через пробел:\nНапример: `65 55`",
                          parse_mode="Markdown", reply_markup=cancel_menu())
 
-@bot.message_handler(commands=['1rm', 'orm'])
+@bot.message_handler(commands=['1rm', 'orm', 'максимум', 'пм'])
 def cmd_1rm(message):
     """/1rm жим лёжа 100 5 — записать 1RM"""
     cid = message.chat.id
@@ -12503,7 +12503,7 @@ def cmd_1rm(message):
             "🏋️ *Расчёт 1RM*\n\nФормат: `/1rm жим лёжа 100 5`\n_(упражнение, вес кг, кол-во повторений)_",
             parse_mode="Markdown")
 
-@bot.message_handler(commands=['w', 'weight', 'ves'])
+@bot.message_handler(commands=['w', 'weight', 'ves', 'вес', 'в'])
 def cmd_weight(message):
     """Быстрая команда /w 105.7"""
     cid = message.chat.id
@@ -12522,7 +12522,7 @@ def cmd_weight(message):
         set_state(cid, "waiting_weight")
         bot.send_message(cid, "⚖️ Введи вес (например: *105.7*)", parse_mode="Markdown", reply_markup=cancel_menu())
 
-@bot.message_handler(commands=['s', 'steps', 'shagi'])
+@bot.message_handler(commands=['s', 'steps', 'shagi', 'шаги', 'шагов', 'ш'])
 def cmd_steps(message):
     """Быстрая команда /s 8500"""
     cid = message.chat.id
@@ -12540,7 +12540,7 @@ def cmd_steps(message):
         set_state(cid, "waiting_steps")
         bot.send_message(cid, "👟 Введи шаги:", reply_markup=cancel_menu())
 
-@bot.message_handler(commands=['water', 'voda'])
+@bot.message_handler(commands=['water', 'voda', 'вода', 'воды', 'пить'])
 def cmd_water(message):
     """Быстрая команда /water 3"""
     cid = message.chat.id
@@ -12558,7 +12558,7 @@ def cmd_water(message):
         set_state(cid, "waiting_water")
         bot.send_message(cid, "💧 Сколько стаканов?", reply_markup=cancel_menu())
 
-@bot.message_handler(commands=['backup'])
+@bot.message_handler(commands=['backup', 'бэкап', 'резерв', 'экспорт'])
 def cmd_backup(message):
     """Ручной запрос бэкапа — шлёт файл БД + CSV-экспорт."""
     cid = message.chat.id
@@ -12630,23 +12630,24 @@ def cmd_backup(message):
 HELP_TEXT = (
     "📖 *Список команд бота*\n\n"
     "⚖️ *Вес и питание:*\n"
-    "`/w 95.5` — записать вес\n"
-    "`/water 500` — записать воду (мл)\n"
-    "`/s 8000` — записать шаги\n"
-    "`/today` или `/итог` — итог за сегодня\n"
-    "`/summary` — подробная сводка\n"
-    "`/compare` — сравнение недель\n\n"
+    "`/вес 95.5` или `/в 95.5` — записать вес\n"
+    "`/вода 500` или `/пить 500` — записать воду (мл)\n"
+    "`/шаги 8000` или `/ш 8000` — записать шаги\n"
+    "`/сегодня` или `/итог` — итог за сегодня\n"
+    "`/сводка` — подробная сводка\n"
+    "`/сравнить` — сравнение недель\n\n"
     "🏋️ *Тренировки:*\n"
-    "`/1rm` или `/orm` — калькулятор 1ПМ\n"
-    "`/hrv` — записать ЧСС/HRV\n\n"
+    "`/пм` или `/максимум` — калькулятор 1ПМ\n"
+    "`/пульс` — записать ЧСС/HRV\n\n"
     "📋 *Прочее:*\n"
-    "`/note <текст>` — быстрая заметка\n"
-    "`/receipt` или `/chek` — сфотографировать чек\n"
-    "`/partner` — подключить партнёра\n"
-    "`/backup` — скачать бэкап базы данных\n"
+    "`/заметка <текст>` — быстрая заметка\n"
+    "`/чек` — сфотографировать чек\n"
+    "`/партнёр` — подключить партнёра\n"
+    "`/бэкап` или `/экспорт` — скачать бэкап\n"
     "`/start` — главное меню\n"
     "`/help` — это сообщение\n\n"
-    "💡 *Совет:* все основные функции доступны через кнопки меню!"
+    "💡 *Совет:* все основные функции доступны через кнопки меню!\n"
+    "Латинские команды тоже работают: `/w`, `/s`, `/water` и т.д."
 )
 
 @bot.message_handler(commands=['start','help'])
@@ -13256,11 +13257,12 @@ def _handle_callback_inner(call, cid, data):
         try:
             today = now_samara().strftime("%Y-%m-%d")
             conn = sqlite3.connect(DB_PATH)
-            # Удаляем последнюю запись за сегодня с этим весом
-            conn.execute(
-                "DELETE FROM weights WHERE user_id=? AND date=? AND weight=? "
-                "ORDER BY rowid DESC LIMIT 1",
-                (cid, today, float(w_val)))
+            # Удаляем последнюю запись за сегодня
+            row_del = conn.execute(
+                "SELECT id FROM weights WHERE user_id=? AND date LIKE ? ORDER BY id DESC LIMIT 1",
+                (cid, today + "%")).fetchone()
+            if row_del:
+                conn.execute("DELETE FROM weights WHERE id=?", (row_del[0],))
             conn.commit(); conn.close()
             bot.answer_callback_query(call.id, "↩️ Запись удалена!")
             bot.send_message(cid,
@@ -15036,7 +15038,7 @@ def _router_inner(message, cid, text):
             today = now_samara().date().strftime("%Y-%m-%d")
             conn = sqlite3.connect(DB_PATH)
             rows = conn.execute(
-                "SELECT food_name, calories FROM food_diary WHERE user_id=? AND date=? AND calories > 0 ORDER BY id DESC LIMIT 10",
+                "SELECT product, kcal FROM food_diary WHERE user_id=? AND date=? AND kcal > 0 ORDER BY id DESC LIMIT 10",
                 (cid, today)).fetchall()
             conn.close()
             if rows:
