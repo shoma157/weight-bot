@@ -5753,7 +5753,7 @@ def log_exercise_set(uid, exercise, weight_kg, reps, sets=1):
     c.execute('''CREATE TABLE IF NOT EXISTS exercise_journal (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
         date TEXT, exercise TEXT, weight_kg REAL, reps INTEGER, sets INTEGER)''')
-    today = date.today().isoformat()
+    today = now_samara().date().isoformat()
     c.execute("INSERT INTO exercise_journal (user_id, date, exercise, weight_kg, reps, sets) VALUES (?,?,?,?,?,?)",
               (uid, today, exercise.lower(), weight_kg, reps, sets))
     conn.commit(); conn.close()
@@ -5883,7 +5883,7 @@ def log_cardio_session(uid, minutes, zone, avg_hr=0):
     c.execute('''CREATE TABLE IF NOT EXISTS cardio_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
         date TEXT, minutes INTEGER, zone INTEGER, avg_hr INTEGER)''')
-    today = date.today().isoformat()
+    today = now_samara().date().isoformat()
     c.execute("INSERT INTO cardio_log (user_id, date, minutes, zone, avg_hr) VALUES (?,?,?,?,?)",
               (uid, today, minutes, zone, avg_hr))
     conn.commit(); conn.close()
@@ -6393,7 +6393,7 @@ def build_biorhythms(uid):
         bd = date.fromisoformat(p["birthdate"])
     except Exception:
         return "⚠️ Неверный формат даты рождения."
-    days_lived = (date.today() - bd).days
+    days_lived = (now_samara().date() - bd).days
     phys  = _math.sin(2 * _math.pi * days_lived / 23)
     emot  = _math.sin(2 * _math.pi * days_lived / 28)
     intel = _math.sin(2 * _math.pi * days_lived / 33)
@@ -6405,7 +6405,7 @@ def build_biorhythms(uid):
         if val > 0:   return "выше среднего"
         if val > -0.5: return "ниже среднего"
         return "низкий ↓"
-    today_str = date.today().strftime("%d.%m.%Y")
+    today_str = now_samara().date().strftime("%d.%m.%Y")
     lines = [f"🔮 *Биоритмы на {today_str}*\n",
              f"💪 Физический:       `{bar(phys)}`  — {level(phys)}",
              f"❤️ Эмоциональный:   `{bar(emot)}`  — {level(emot)}",
@@ -6543,7 +6543,7 @@ def log_medication_taken(uid, med_id):
     except Exception: pass
     conn.commit()
     c.execute("INSERT INTO medication_log (user_id, med_id, taken_at) VALUES (?,?,?)",
-              (uid, med_id, datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
+              (uid, med_id, now_samara().strftime("%Y-%m-%d %H:%M:%S")))
     conn.commit(); conn.close()
 
 def get_medications(uid):
@@ -6562,7 +6562,7 @@ def get_medications_taken_today(uid):
     c.execute('''CREATE TABLE IF NOT EXISTS medication_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
         med_id INTEGER, taken_at TEXT)''')
-    today = date.today().isoformat()
+    today = now_samara().date().isoformat()
     c.execute("SELECT med_id, COUNT(*) FROM medication_log WHERE user_id=? AND taken_at LIKE ? GROUP BY med_id",
               (uid, today + "%"))
     taken = {r[0]: r[1] for r in c.fetchall()}
@@ -6611,7 +6611,7 @@ def log_caffeine(uid, item_key, qty=1):
     try: c.execute("ALTER TABLE caffeine_log ADD COLUMN source TEXT")
     except Exception: pass
     conn.commit()
-    now = datetime.now()
+    now = now_samara().replace(tzinfo=None)
     if isinstance(item_key, str):
         mg = CAFFEINE_ITEMS.get(item_key, {}).get("mg", 50) * qty
     else:
@@ -6641,7 +6641,7 @@ def get_caffeine_today(uid):
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
         date TEXT, source TEXT, mg INTEGER)''')
     conn.commit()
-    today = date.today().isoformat()
+    today = now_samara().date().isoformat()
     c.execute("SELECT SUM(mg), MAX(date) FROM caffeine_log WHERE user_id=? AND date=?", (uid, today))
     row = c.fetchone(); conn.close()
     return (row[0] or 0, row[1] or "—")
@@ -6684,7 +6684,7 @@ def log_energy(uid, level, period="morning"):
     c.execute('''CREATE TABLE IF NOT EXISTS energy_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
         date TEXT, period TEXT, level INTEGER)''')
-    today = date.today().isoformat()
+    today = now_samara().date().isoformat()
     c.execute("INSERT OR REPLACE INTO energy_log (user_id, date, period, level) VALUES (?,?,?,?)",
               (uid, today, period, level))
     conn.commit(); conn.close()
@@ -6695,11 +6695,12 @@ def build_energy_menu(uid):
     c.execute('''CREATE TABLE IF NOT EXISTS energy_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
         date TEXT, period TEXT, level INTEGER)''')
-    today = date.today().isoformat()
+    today = now_samara().date().isoformat()
     c.execute("SELECT period, level FROM energy_log WHERE user_id=? AND date=?", (uid, today))
     today_data = {r[0]: r[1] for r in c.fetchall()}
     # Средняя за неделю
-    c.execute("SELECT AVG(level) FROM energy_log WHERE user_id=? AND date >= date('now','-7 days')", (uid,))
+    week_ago = (now_samara() - timedelta(days=7)).strftime("%Y-%m-%d")
+    c.execute("SELECT AVG(level) FROM energy_log WHERE user_id=? AND date >= ?", (uid, week_ago))
     avg_row = c.fetchone(); conn.close()
     avg = round(avg_row[0], 1) if avg_row and avg_row[0] else None
     ENERGY_LABELS = {1: "😴 Разбит", 2: "😞 Устал", 3: "😐 Норм", 4: "😊 Бодр", 5: "🚀 Энергичен"}
@@ -6730,7 +6731,7 @@ def add_wellbeing_note(uid, text, tags=None):
     c.execute('''CREATE TABLE IF NOT EXISTS wellbeing_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
         date TEXT, note TEXT, tags TEXT)''')
-    today = date.today().isoformat()
+    today = now_samara().date().isoformat()
     tags_str = ",".join(tags) if tags else ""
     c.execute("INSERT INTO wellbeing_log (user_id, date, note, tags) VALUES (?,?,?,?)",
               (uid, today, text, tags_str))
@@ -6803,7 +6804,7 @@ def build_monthly_html_report(uid):
     """Генерирует HTML-отчёт за текущий месяц"""
     p = get_profile(uid) or {}
     name = p.get("name", "Пользователь")
-    today = date.today()
+    today = now_samara().date()
     month_start = today.replace(day=1).isoformat()
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
@@ -6891,7 +6892,7 @@ def get_competition_status(uid):
         return None
     partner_id = row[0] if row[0] != uid else uid
     # XP за неделю через xp_log (если есть) или user_xp суммарно
-    week_ago = (date.today() - timedelta(days=7)).isoformat()
+    week_ago = (now_samara().date() - timedelta(days=7)).isoformat()
     def week_xp(user_id):
         c.execute("SELECT SUM(amount) FROM xp_log WHERE user_id=? AND date >= ?", (user_id, week_ago))
         r = c.fetchone()
@@ -6939,7 +6940,7 @@ def add_xp(uid, amount, reason=""):
             id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
             date TEXT, amount INTEGER, reason TEXT)''')
         conn.execute("INSERT INTO xp_log (user_id, date, amount, reason) VALUES (?,?,?,?)",
-                     (uid, date.today().isoformat(), amount, reason))
+                     (uid, now_samara().date().isoformat(), amount, reason))
         conn.commit(); conn.close()
     except Exception:
         pass
@@ -7090,9 +7091,10 @@ def build_habits_keyboard(uid):
 def build_habits_stats(uid):
     conn = sqlite3.connect(DB_PATH)
     conn.execute("CREATE TABLE IF NOT EXISTS habit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, date TEXT, habit_key TEXT)")
+    month_ago = (now_samara() - timedelta(days=30)).strftime("%Y-%m-%d")
     rows = conn.execute(
-        "SELECT habit_key, COUNT(*) FROM habit_log WHERE user_id=? AND date >= date('now','-30 days') GROUP BY habit_key",
-        (uid,)).fetchall()
+        "SELECT habit_key, COUNT(*) FROM habit_log WHERE user_id=? AND date >= ? GROUP BY habit_key",
+        (uid, month_ago)).fetchall()
     conn.close()
     if not rows:
         return "📊 *Статистика привычек*\n\nПока нет данных за 30 дней."
@@ -7176,7 +7178,7 @@ def start_fasting(uid, protocol="16:8"):
     c.execute('''CREATE TABLE IF NOT EXISTS fasting_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
         start_ts TEXT, end_ts TEXT, protocol TEXT, completed INTEGER DEFAULT 0)''')
-    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now = now_samara().strftime("%Y-%m-%d %H:%M:%S")
     c.execute("UPDATE fasting_log SET end_ts=?, completed=0 WHERE user_id=? AND end_ts IS NULL",
               (now, uid))
     c.execute("INSERT INTO fasting_log (user_id, start_ts, protocol) VALUES (?,?,?)",
@@ -7189,7 +7191,7 @@ def stop_fasting(uid):
     c.execute('''CREATE TABLE IF NOT EXISTS fasting_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
         start_ts TEXT, end_ts TEXT, protocol TEXT, completed INTEGER DEFAULT 0)''')
-    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now = now_samara().strftime("%Y-%m-%d %H:%M:%S")
     c.execute("UPDATE fasting_log SET end_ts=?, completed=1 WHERE user_id=? AND end_ts IS NULL",
               (now, uid))
     conn.commit(); conn.close()
@@ -7220,7 +7222,7 @@ def build_fasting_status(uid):
         return "\n".join(lines), kb
     start_ts, protocol = status
     start_dt = datetime.strptime(start_ts, "%Y-%m-%d %H:%M:%S")
-    elapsed = datetime.now() - start_dt
+    elapsed = now_samara().replace(tzinfo=None) - start_dt
     elapsed_h = elapsed.total_seconds() / 3600
     preset = IF_PRESETS.get(protocol, {"fast": 16, "eat": 8})
     fast_h = preset["fast"]
@@ -7283,8 +7285,8 @@ def gi_label(gi):
 
 # ── Сравнение КБЖУ: вчера vs сегодня ───────────────────────
 def build_compare_days_kcal(uid):
-    today = date.today().isoformat()
-    yesterday = (date.today() - timedelta(days=1)).isoformat()
+    today = now_samara().date().isoformat()
+    yesterday = (now_samara().date() - timedelta(days=1)).isoformat()
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     def day_totals(d):
@@ -7361,7 +7363,7 @@ def log_alcohol(uid, drink_key, qty=1):
     c.execute('''CREATE TABLE IF NOT EXISTS alcohol_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
         date TEXT, drink TEXT, units REAL, kcal INTEGER)''')
-    today = date.today().isoformat()
+    today = now_samara().date().isoformat()
     info = ALCOHOL_UNITS.get(drink_key, {"units": 1.0, "kcal": 100})
     c.execute("INSERT INTO alcohol_log (user_id, date, drink, units, kcal) VALUES (?,?,?,?,?)",
               (uid, today, drink_key, info["units"] * qty, int(info["kcal"] * qty)))
@@ -7373,7 +7375,7 @@ def get_alcohol_today(uid):
     c.execute('''CREATE TABLE IF NOT EXISTS alcohol_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
         date TEXT, drink TEXT, units REAL, kcal INTEGER)''')
-    today = date.today().isoformat()
+    today = now_samara().date().isoformat()
     c.execute("SELECT SUM(units), SUM(kcal) FROM alcohol_log WHERE user_id=? AND date=?",
               (uid, today))
     row = c.fetchone(); conn.close()
@@ -7401,9 +7403,10 @@ def build_alcohol_history(uid):
     c.execute('''CREATE TABLE IF NOT EXISTS alcohol_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
         date TEXT, drink TEXT, units REAL, kcal INTEGER)''')
+    week_ago = (now_samara() - timedelta(days=7)).strftime("%Y-%m-%d")
     c.execute('''SELECT date, SUM(units), SUM(kcal) FROM alcohol_log
-                 WHERE user_id=? AND date >= date('now','-7 days')
-                 GROUP BY date ORDER BY date DESC''', (uid,))
+                 WHERE user_id=? AND date >= ?
+                 GROUP BY date ORDER BY date DESC''', (uid, week_ago))
     rows = c.fetchall(); conn.close()
     if not rows:
         return "За последние 7 дней алкоголь не фиксировался. 👍"
@@ -7455,11 +7458,12 @@ def build_smart_shopping_list(uid):
     """Генерирует список покупок на основе рациона пользователя."""
     conn = get_db(); c = conn.cursor()
     # Берём блюда за последние 7 дней
+    week_ago = (now_samara() - timedelta(days=7)).strftime("%Y-%m-%d")
     c.execute("""
         SELECT product, SUM(grams) as total_g FROM food_diary
-        WHERE user_id=? AND date>=date('now','-7 days')
+        WHERE user_id=? AND date>=?
         GROUP BY product ORDER BY total_g DESC LIMIT 20
-    """, (uid,))
+    """, (uid, week_ago))
     foods = c.fetchall()
     conn.close()
 
@@ -7547,7 +7551,7 @@ def toggle_user_supplement(uid, supp_key):
 def log_supplement_taken(uid, supp_key):
     init_supplements_table()
     conn = get_db(); c = conn.cursor()
-    today = str(date.today())
+    today = str(now_samara().date())
     c.execute("SELECT id, taken FROM supplements_log WHERE uid=? AND supp_key=? AND date=?",
               (uid, supp_key, today))
     row = c.fetchone()
@@ -7564,7 +7568,7 @@ def log_supplement_taken(uid, supp_key):
 def get_supplements_today(uid):
     init_supplements_table()
     conn = get_db(); c = conn.cursor()
-    today = str(date.today())
+    today = str(now_samara().date())
     c.execute("SELECT supp_key FROM supplements_log WHERE uid=? AND date=? AND taken=1", (uid, today))
     taken = {r[0] for r in c.fetchall()}
     c.execute("SELECT supp_key FROM user_supplements WHERE uid=? AND active=1", (uid,))
@@ -7634,7 +7638,7 @@ def save_parsed_workout(uid, exercises):
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         uid INTEGER, date TEXT, exercise TEXT,
         weight_kg REAL, reps INTEGER, sets INTEGER)""")
-    today = str(date.today())
+    today = str(now_samara().date())
     for ex in exercises:
         c.execute("INSERT INTO exercise_journal (uid, date, exercise, weight_kg, reps, sets) VALUES (?,?,?,?,?,?)",
                   (uid, today, ex["exercise"], ex["weight_kg"], ex["reps"], ex["sets"]))
@@ -7743,10 +7747,10 @@ def get_last_weigh_date(uid):
 def build_weigh_reminder_status(uid):
     """Показывает статус напоминания и последнее взвешивание."""
     last = get_last_weigh_date(uid)
-    today = str(date.today())
+    today = str(now_samara().date())
     lines = ["⚖️ *Напоминание взвешиваться*", ""]
     if last:
-        days_ago = (date.today() - date.fromisoformat(last)).days
+        days_ago = (now_samara().date() - date.fromisoformat(last)).days
         if days_ago == 0:
             lines.append("✅ Сегодня ты уже взвесился — отлично!")
         elif days_ago == 1:
@@ -7798,7 +7802,7 @@ def build_goal_date_forecast(uid):
 
     remaining = goal_weight - current
     weeks_needed = abs(remaining / weekly_change) if weekly_change != 0 else 999
-    target_date = date.today() + timedelta(days=int(weeks_needed * 7))
+    target_date = now_samara().date() + timedelta(days=int(weeks_needed * 7))
 
     direction = "снижении" if weekly_change < 0 else "наборе"
     arrow = "📉" if weekly_change < 0 else "📈"
@@ -7829,7 +7833,7 @@ def build_goal_date_forecast(uid):
 def build_weekly_digest(uid):
     """Еженедельный дайджест — итоги за прошедшие 7 дней."""
     conn = get_db(); c = conn.cursor()
-    today = date.today()
+    today = now_samara().date()
     week_ago = str(today - timedelta(days=7))
 
     # Вес
@@ -7897,7 +7901,7 @@ def build_weekly_digest(uid):
 def build_month_compare(uid):
     """Сравнение текущего месяца с прошлым."""
     conn = get_db(); c = conn.cursor()
-    today = date.today()
+    today = now_samara().date()
     month_ago = str(today - timedelta(days=30))
     two_months_ago = str(today - timedelta(days=60))
 
@@ -8003,7 +8007,7 @@ def init_cycle_table():
 def log_cycle_start(uid, cycle_length=28):
     init_cycle_table()
     conn = get_db(); c = conn.cursor()
-    today = str(date.today())
+    today = str(now_samara().date())
     c.execute("INSERT INTO cycle_log (uid, cycle_start, cycle_length) VALUES (?,?,?)",
               (uid, today, cycle_length))
     conn.commit(); conn.close()
@@ -8019,7 +8023,7 @@ def get_current_cycle_phase(uid):
 
     cycle_start = date.fromisoformat(row[0])
     cycle_length = row[1] or 28
-    day_in_cycle = (date.today() - cycle_start).days % cycle_length + 1
+    day_in_cycle = (now_samara().date() - cycle_start).days % cycle_length + 1
 
     if day_in_cycle <= 5:
         return "menstrual", day_in_cycle
@@ -8087,8 +8091,8 @@ def build_water_reminder_menu(uid):
 def build_health_index(uid):
     """Общий индекс здоровья на основе всех показателей (0-100 баллов)."""
     conn = get_db(); c = conn.cursor()
-    today = str(date.today())
-    week_ago = str(date.today() - timedelta(days=7))
+    today = str(now_samara().date())
+    week_ago = str(now_samara().date() - timedelta(days=7))
     score = 0
     max_score = 0
     details = []
@@ -8235,7 +8239,7 @@ def build_calorie_week_plan(uid):
 
     from datetime import date as _date, timedelta as _td
     days_ru = ["Пн","Вт","Ср","Чт","Пт","Сб","Вс"]
-    today = _date.today()
+    today = _now_samara().date()
     weekday = today.weekday()
 
     lines = [f"📅 *План калорий на неделю*", f"_{note}_", ""]
@@ -8381,7 +8385,7 @@ def init_soreness_table():
 def log_soreness(uid, muscle, level):
     init_soreness_table()
     conn = get_db(); c = conn.cursor()
-    today = str(date.today())
+    today = str(now_samara().date())
     c.execute("INSERT OR REPLACE INTO soreness_log (uid, date, muscle, level) VALUES (?,?,?,?)",
               (uid, today, muscle, level))
     conn.commit(); conn.close()
@@ -8389,7 +8393,8 @@ def log_soreness(uid, muscle, level):
 def build_soreness_menu(uid):
     init_soreness_table()
     conn = get_db(); c = conn.cursor()
-    c.execute("SELECT muscle, level FROM soreness_log WHERE uid=? AND date=date('now')", (uid,))
+    today = now_samara().strftime("%Y-%m-%d")
+    c.execute("SELECT muscle, level FROM soreness_log WHERE uid=? AND date=?", (uid, today))
     today_data = {r[0]: r[1] for r in c.fetchall()}
     conn.close()
 
@@ -8490,8 +8495,9 @@ def init_session_notes_table():
 def save_session_note(uid, mood, energy, note=""):
     init_session_notes_table()
     conn = get_db(); c = conn.cursor()
-    c.execute("INSERT INTO session_notes (uid, date, mood, energy, note) VALUES (?,date('now'),?,?,?)",
-              (uid, mood, energy, note))
+    today = now_samara().strftime("%Y-%m-%d")
+    c.execute("INSERT INTO session_notes (uid, date, mood, energy, note) VALUES (?,?,?,?,?)",
+              (uid, today, mood, energy, note))
     conn.commit(); conn.close()
 
 def build_session_notes_recent(uid, limit=5):
@@ -8753,7 +8759,7 @@ def build_ai_weekly_coach(uid):
 
         # Собираем данные за неделю
         conn = get_db(); c = conn.cursor()
-        week_ago = str(date.today() - timedelta(days=7))
+        week_ago = str(now_samara().date() - timedelta(days=7))
 
         c.execute("SELECT AVG(weight) FROM weight_log WHERE uid=? AND date>=?", (uid, week_ago))
         avg_w = (c.fetchone()[0] or 0)
@@ -8804,20 +8810,23 @@ def log_mood(uid, mood_level, stress=None, energy=None, note=""):
     init_mood_table()
     conn = get_db(); c = conn.cursor()
     # Записываем и в uid-style и в user_id-style для совместимости
+    today = now_samara().strftime("%Y-%m-%d")
     try:
-        c.execute("INSERT INTO mood_log (uid, user_id, date, mood, energy, note) VALUES (?,?,date('now'),?,?,?)",
-                  (uid, uid, mood_level, energy or 0, note))
+        c.execute("INSERT INTO mood_log (uid, user_id, date, mood, energy, note) VALUES (?,?,?,?,?,?)",
+                  (uid, uid, today, mood_level, energy or 0, note))
     except Exception:
-        c.execute("INSERT INTO mood_log (uid, date, mood, note) VALUES (?,date('now'),?,?)",
-                  (uid, mood_level, note))
+        c.execute("INSERT INTO mood_log (uid, date, mood, note) VALUES (?,?,?,?)",
+                  (uid, today, mood_level, note))
     conn.commit(); conn.close()
 
 def build_mood_menu(uid):
     init_mood_table()
     conn = get_db(); c = conn.cursor()
-    c.execute("SELECT mood, note FROM mood_log WHERE uid=? AND date=date('now') ORDER BY id DESC LIMIT 1", (uid,))
+    today_str = now_samara().strftime("%Y-%m-%d")
+    week_start = (now_samara() - timedelta(days=7)).strftime("%Y-%m-%d")
+    c.execute("SELECT mood, note FROM mood_log WHERE uid=? AND date=? ORDER BY id DESC LIMIT 1", (uid, today_str))
     today = c.fetchone()
-    c.execute("SELECT date, AVG(mood) FROM mood_log WHERE uid=? AND date>=date('now','-7 days') GROUP BY date ORDER BY date", (uid,))
+    c.execute("SELECT date, AVG(mood) FROM mood_log WHERE uid=? AND date>=? GROUP BY date ORDER BY date", (uid, week_start))
     week = c.fetchall()
     conn.close()
 
@@ -8904,8 +8913,9 @@ def init_blood_table():
 def log_blood_test(uid, marker, value):
     init_blood_table()
     conn = get_db(); c = conn.cursor()
-    c.execute("INSERT INTO blood_tests (uid, date, marker, value) VALUES (?,date('now'),?,?)",
-              (uid, marker, value))
+    today = now_samara().strftime("%Y-%m-%d")
+    c.execute("INSERT INTO blood_tests (uid, date, marker, value) VALUES (?,?,?,?)",
+              (uid, today, marker, value))
     conn.commit(); conn.close()
 
 def build_blood_tests_menu(uid):
@@ -8946,7 +8956,8 @@ def build_blood_tests_menu(uid):
 # ── Антистресс-протокол ───────────────────────────────────
 def build_antistress_protocol(uid):
     conn = get_db(); c = conn.cursor()
-    c.execute("SELECT level FROM stress_log WHERE uid=? AND date=date('now') ORDER BY id DESC LIMIT 1", (uid,))
+    today = now_samara().strftime("%Y-%m-%d")
+    c.execute("SELECT level FROM stress_log WHERE uid=? AND date=? ORDER BY id DESC LIMIT 1", (uid, today))
     row = c.fetchone()
     conn.close()
 
@@ -8995,8 +9006,8 @@ def process_referral(uid, code):
         if c.fetchone():
             conn.close()
             return "❌ Ты уже использовал реферальный код"
-        c.execute("INSERT INTO referrals (referrer_id, referrer_uid, new_user_id, referred_uid, date) VALUES (?,?,?,?,date('now'))",
-                  (ref_uid, ref_uid, uid, uid))
+        c.execute("INSERT INTO referrals (referrer_id, referrer_uid, new_user_id, referred_uid, date) VALUES (?,?,?,?,?)",
+                  (ref_uid, ref_uid, uid, uid, now_samara().strftime("%Y-%m-%d")))
         conn.commit(); conn.close()
         add_xp(uid, 100)
         add_xp(ref_uid, 150)
@@ -9051,8 +9062,8 @@ def join_challenge(uid, key):
     if c.fetchone():
         conn.close()
         return False  # Already joined
-    c.execute("INSERT INTO user_challenges (uid, challenge_key, start_date) VALUES (?,?,date('now'))",
-              (uid, key))
+    c.execute("INSERT INTO user_challenges (uid, challenge_key, start_date) VALUES (?,?,?)",
+              (uid, key, now_samara().strftime("%Y-%m-%d")))
     conn.commit(); conn.close()
     return True
 
@@ -9087,7 +9098,7 @@ def build_challenge_progress(uid):
         return "🏆 *Прогресс челленджей*\n\nНет активных челленджей."
 
     lines = ["🏆 *Прогресс челленджей*", ""]
-    today = date.today()
+    today = now_samara().date()
 
     for key, start_date in active:
         ch = GROUP_CHALLENGES.get(key)
@@ -9136,7 +9147,7 @@ def build_morning_briefing(uid):
     from datetime import datetime as _dt
     p = get_profile(uid)
     name = p.get("name", "")
-    today = date.today()
+    today = now_samara().date()
     weekdays = ["понедельник","вторник","среда","четверг","пятница","суббота","воскресенье"]
     day_name = weekdays[today.weekday()]
 
@@ -9163,7 +9174,8 @@ def build_morning_briefing(uid):
     streak, _ = get_activity_streak(uid)
 
     # Вода выпита сегодня
-    c.execute("SELECT SUM(ml) FROM water_log WHERE uid=? AND date=date('now')", (uid,))
+    today_str = now_samara().strftime("%Y-%m-%d")
+    c.execute("SELECT SUM(ml) FROM water_log WHERE uid=? AND date=?", (uid, today_str))
     water_today = (c.fetchone()[0] or 0)
     water_norm = p.get("water_norm", 2000)
 
@@ -9952,7 +9964,7 @@ def build_best_day_stats(uid):
 def get_top_products_week(uid, limit=5):
     """Топ продуктов по частоте использования за последние 7 дней"""
     from datetime import date as _date, timedelta as _td
-    week_ago = (_date.today() - _td(days=7)).isoformat()
+    week_ago = (_now_samara().date() - _td(days=7)).isoformat()
     conn = sqlite3.connect(DB_PATH)
     rows = conn.execute(
         "SELECT product, COUNT(*) as cnt, SUM(kcal) as total_kcal "
@@ -12348,7 +12360,7 @@ def reminder_worker():
                         from datetime import date as _date
                         try:
                             last_d = _date.fromisoformat(last)
-                            days_ago = (_date.today() - last_d).days
+                            days_ago = (_now_samara().date() - last_d).days
                         except Exception:
                             days_ago = 0
                     else:
@@ -13605,7 +13617,7 @@ def _handle_callback_inner(call, cid, data):
             f_prot = float(parts[3]) if parts[3] else 0
             f_fat  = float(parts[4]) if parts[4] else 0
             f_carb = float(parts[5]) if parts[5] else 0
-            today  = date.today().isoformat()
+            today  = now_samara().date().isoformat()
             conn = sqlite3.connect(DB_PATH)
             conn.execute("INSERT INTO food_diary (user_id, meal, product, grams, kcal, date) VALUES (?,?,?,?,?,?)",
                          (cid, "snack", f_name, 0, f_kcal, today))
@@ -13731,7 +13743,7 @@ def _handle_callback_inner(call, cid, data):
     elif data == "wb_save":
         state, extra = get_state(cid)
         tags = extra.split(",") if extra else []
-        today = date.today().isoformat()
+        today = now_samara().date().isoformat()
         add_wellbeing_note(cid, f"Запись {today}", tags=tags)
         bot.answer_callback_query(call.id, "✅ Сохранено!")
         set_state(cid, "idle")
@@ -13830,8 +13842,8 @@ def _handle_callback_inner(call, cid, data):
         muscle_key = data.split(":", 1)[1]
         muscle_name = MUSCLE_SORENESS_MAP.get(muscle_key, muscle_key)
         conn_tmp = get_db(); c_tmp = conn_tmp.cursor()
-        c_tmp.execute("SELECT level FROM soreness_log WHERE uid=? AND date=date('now') AND muscle=?",
-                      (cid, muscle_key))
+        c_tmp.execute("SELECT level FROM soreness_log WHERE uid=? AND date=? AND muscle=?",
+                      (cid, now_samara().strftime("%Y-%m-%d"), muscle_key))
         row_tmp = c_tmp.fetchone()
         conn_tmp.close()
         cur_level = row_tmp[0] if row_tmp else 0
@@ -15664,7 +15676,7 @@ def _router_inner(message, cid, text):
             if name in text:
                 init_soreness_table()
                 conn = get_db(); c = conn.cursor()
-                c.execute("SELECT level FROM soreness_log WHERE uid=? AND date=date('now') AND muscle=?", (cid, key))
+                c.execute("SELECT level FROM soreness_log WHERE uid=? AND date=? AND muscle=?", (cid, now_samara().strftime("%Y-%m-%d"), key))
                 row = c.fetchone(); conn.close()
                 cur_lvl = row[0] if row else 0
                 new_lvl = (cur_lvl + 1) % 4
@@ -15731,8 +15743,8 @@ def _router_inner(message, cid, text):
         c2.execute("""CREATE TABLE IF NOT EXISTS workout_sessions (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             uid INTEGER, date TEXT, mood INTEGER, energy INTEGER, note TEXT)""")
-        c2.execute("INSERT INTO workout_sessions (uid, date, mood, energy, note) VALUES (?,date('now'),?,?,?)",
-                   (cid, mood_v, energy_v, note_text))
+        c2.execute("INSERT INTO workout_sessions (uid, date, mood, energy, note) VALUES (?,?,?,?,?)",
+                   (cid, now_samara().strftime("%Y-%m-%d"), mood_v, energy_v, note_text))
         conn2.commit(); conn2.close()
         set_state(cid, "idle")
         bot.send_message(cid, f"📓 Запись добавлена!\nНастроение: {'😊'*mood_v} | Энергия: {'⚡'*energy_v}",
@@ -15764,7 +15776,7 @@ def _router_inner(message, cid, text):
         if text in ("▶️ Начать отслеживание цикла", "🔴 Начался новый цикл", "🩸 Начало цикла сегодня"):
             conn_c = get_db(); c_c = conn_c.cursor()
             c_c.execute("CREATE TABLE IF NOT EXISTS cycle_log (id INTEGER PRIMARY KEY, uid INTEGER, start_date TEXT)")
-            c_c.execute("INSERT INTO cycle_log (uid, start_date) VALUES (?, date('now'))", (cid,))
+            c_c.execute("INSERT INTO cycle_log (uid, start_date) VALUES (?, ?)", (cid, now_samara().strftime("%Y-%m-%d")))
             conn_c.commit(); conn_c.close()
             set_state(cid, "idle")
             bot.send_message(cid, "🌸 Цикл начат! Дата записана.", reply_markup=main_menu(cid))
@@ -15982,7 +15994,7 @@ def _router_inner(message, cid, text):
             try:
                 with open(DB_PATH, "rb") as f:
                     bot.send_document(cid, f, caption="📥 Твоя база данных",
-                                      visible_file_name=f"backup_{date.today().isoformat()}.db")
+                                      visible_file_name=f"backup_{now_samara().date().isoformat()}.db")
             except Exception as e:
                 bot.send_message(cid, f"❌ Ошибка: {e}")
             set_state(cid, "idle"); bot.send_message(cid, "Готово.", reply_markup=main_menu(cid)); return
@@ -18598,7 +18610,7 @@ def _router_inner(message, cid, text):
         try:
             with open(tmp_path, 'rb') as f:
                 bot.send_document(cid, f, caption="📄 Месячный отчёт — открой в браузере",
-                                  visible_file_name=f"report_{date.today().strftime('%Y_%m')}.html")
+                                  visible_file_name=f"report_{now_samara().date().strftime('%Y_%m')}.html")
         finally:
             try:
                 os.unlink(tmp_path)
