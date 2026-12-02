@@ -34,7 +34,9 @@ SAMARA_TZ = timezone(timedelta(hours=4))
 def now_samara():
     return datetime.now(SAMARA_TZ)
 
-TOKEN = os.environ.get("BOT_TOKEN", "8844022654:AAFZt7DXdHWoORHlGrFSi0rMyX7BUYBzUR8")
+TOKEN = os.environ.get("BOT_TOKEN")
+if not TOKEN:
+    raise RuntimeError("BOT_TOKEN не задан! Добавь переменную окружения на Railway.")
 bot = telebot.TeleBot(TOKEN)
 
 # ─────────────────────────────────────────
