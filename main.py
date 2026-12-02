@@ -1281,9 +1281,19 @@ def get_all_users():
     return [r[0] for r in rows]
 
 def add_weight(uid, w):
+    """Сохраняет вес. Если запись за сегодня уже есть — обновляет её."""
+    now_str = now_samara().strftime("%Y-%m-%d %H:%M")
+    today = now_samara().strftime("%Y-%m-%d")
     conn = sqlite3.connect(DB_PATH)
-    conn.execute("INSERT INTO weights (user_id,weight_value,date) VALUES (?,?,?)",
-                 (uid, w, now_samara().strftime("%Y-%m-%d %H:%M")))
+    existing = conn.execute(
+        "SELECT id FROM weights WHERE user_id=? AND date LIKE ? ORDER BY id DESC LIMIT 1",
+        (uid, today + "%")).fetchone()
+    if existing:
+        conn.execute("UPDATE weights SET weight_value=?, date=? WHERE id=?",
+                     (w, now_str, existing[0]))
+    else:
+        conn.execute("INSERT INTO weights (user_id,weight_value,date) VALUES (?,?,?)",
+                     (uid, w, now_str))
     conn.commit(); conn.close()
 
 def get_weights(uid, limit=None):
@@ -1299,12 +1309,15 @@ def get_weights(uid, limit=None):
     return rows
 
 def get_weights_last_n_days(uid, days=14):
+    """Возвращает по одной записи на день (последняя за день) за последние N дней."""
     conn = sqlite3.connect(DB_PATH)
+    cutoff = (now_samara() - timedelta(days=days)).strftime("%Y-%m-%d")
     rows = conn.execute(
-        "SELECT weight_value,date FROM weights WHERE user_id=? ORDER BY id DESC LIMIT ?",
-        (uid, days)).fetchall()
+        "SELECT weight_value, date FROM weights WHERE user_id=? AND date >= ? "
+        "GROUP BY substr(date,1,10) ORDER BY date ASC",
+        (uid, cutoff)).fetchall()
     conn.close()
-    return list(reversed(rows))
+    return rows
 
 def add_steps(uid, s):
     conn = sqlite3.connect(DB_PATH)
@@ -6085,7 +6098,7 @@ def import_health_csv(uid, file_bytes: bytes, source: str = "apple"):
                         conn = sqlite3.connect(DB_PATH)
                         ex = conn.execute("SELECT id FROM weights WHERE user_id=? AND date=?", (uid, date_str)).fetchone()
                         if not ex:
-                            conn.execute("INSERT INTO weights (user_id,weight,date) VALUES (?,?,?)", (uid, w, date_str))
+                            conn.execute("INSERT INTO weights (user_id,weight_value,date) VALUES (?,?,?)", (uid, w, date_str))
                             conn.commit(); imported += 1
                         conn.close()
                 except Exception:
@@ -14475,20 +14488,23 @@ def _router_inner(message, cid, text):
             w_old = extra
             today = now_samara().strftime("%Y-%m-%d")
             conn = sqlite3.connect(DB_PATH)
-            # Удаляем старую запись
-            conn.execute(
-                "DELETE FROM weights WHERE user_id=? AND date=? AND weight=? "
-                "ORDER BY rowid DESC LIMIT 1",
-                (cid, today, float(w_old)))
-            # Добавляем новую
-            conn.execute("INSERT INTO weights (user_id,weight,date) VALUES (?,?,?)",
-                         (cid, w_new, today))
+            # Обновляем последнюю запись за сегодня
+            rows_today = conn.execute(
+                "SELECT id FROM weights WHERE user_id=? AND date LIKE ? ORDER BY id DESC LIMIT 1",
+                (cid, today + "%")).fetchone()
+            if rows_today:
+                conn.execute("UPDATE weights SET weight_value=? WHERE id=?", (w_new, rows_today[0]))
+            else:
+                conn.execute("INSERT INTO weights (user_id,weight_value,date) VALUES (?,?,?)",
+                             (cid, w_new, now_samara().strftime("%Y-%m-%d %H:%M")))
             conn.commit(); conn.close()
+            save_profile(cid, current_weight=w_new)
             set_state(cid, "idle")
             bot.send_message(cid,
                 f"✅ *Вес обновлён!*\n\n{w_old} кг → *{w_new} кг*",
                 parse_mode="Markdown", reply_markup=main_menu(cid))
-        except Exception:
+        except Exception as e:
+            logger.error("weight_edit_new error: %s", e, exc_info=True)
             bot.send_message(cid, "Введи корректное число, например: *74.5*", parse_mode="Markdown")
         return
 
@@ -16269,8 +16285,11 @@ def _router_inner(message, cid, text):
         if text == "↩️ Удалить последний вес":
             today_pe = now_samara().strftime("%Y-%m-%d")
             conn_pe = sqlite3.connect(DB_PATH)
-            conn_pe.execute("DELETE FROM weights WHERE user_id=? AND date=? AND weight=? ORDER BY rowid DESC LIMIT 1",
-                            (cid, today_pe, float(w_pe)))
+            row_pe = conn_pe.execute(
+                "SELECT id FROM weights WHERE user_id=? AND date LIKE ? ORDER BY id DESC LIMIT 1",
+                (cid, today_pe + "%")).fetchone()
+            if row_pe:
+                conn_pe.execute("DELETE FROM weights WHERE id=?", (row_pe[0],))
             conn_pe.commit(); conn_pe.close()
             set_state(cid, "idle")
             bot.send_message(cid, f"↩️ Запись веса *{w_pe} кг* удалена.",
