@@ -2661,10 +2661,11 @@ def _build_ascii_chart_generic(values, labels, unit="", height=7):
 def build_kcal_ascii_chart(uid, days=14):
     """ASCII-график калорий за N дней."""
     conn = sqlite3.connect(DB_PATH)
+    cutoff = (now_samara() - timedelta(days=days)).strftime("%Y-%m-%d")
     rows = conn.execute(
         "SELECT date(date), SUM(kcal) FROM food_diary WHERE user_id=? "
-        "AND date>=date('now',?) GROUP BY date(date) ORDER BY date(date)",
-        (uid, f"-{days} days")).fetchall()
+        "AND date>=? GROUP BY date(date) ORDER BY date(date)",
+        (uid, cutoff)).fetchall()
     conn.close()
     if len(rows) < 3:
         return None
@@ -2678,10 +2679,11 @@ def build_kcal_ascii_chart(uid, days=14):
 def build_water_ascii_chart(uid, days=14):
     """ASCII-график воды за N дней."""
     conn = sqlite3.connect(DB_PATH)
+    cutoff = (now_samara() - timedelta(days=days)).strftime("%Y-%m-%d")
     rows = conn.execute(
         "SELECT date, SUM(ml) FROM water_ml_log WHERE user_id=? "
-        "AND date>=date('now',?) GROUP BY date ORDER BY date",
-        (uid, f"-{days} days")).fetchall()
+        "AND date>=? GROUP BY date ORDER BY date",
+        (uid, cutoff)).fetchall()
     conn.close()
     if len(rows) < 3:
         return None
@@ -2696,10 +2698,11 @@ def build_water_ascii_chart(uid, days=14):
 def build_steps_ascii_chart(uid, days=14):
     """ASCII-график шагов за N дней."""
     conn = sqlite3.connect(DB_PATH)
+    cutoff = (now_samara() - timedelta(days=days)).strftime("%Y-%m-%d")
     rows = conn.execute(
         "SELECT date(date), step_count FROM steps WHERE user_id=? "
-        "AND date>=date('now',?) ORDER BY date(date)",
-        (uid, f"-{days} days")).fetchall()
+        "AND date>=? ORDER BY date(date)",
+        (uid, cutoff)).fetchall()
     conn.close()
     if len(rows) < 3:
         return None
@@ -8280,8 +8283,9 @@ def log_hunger(uid, level, note=""):
 def build_hunger_menu(uid):
     init_hunger_table()
     conn = get_db(); c = conn.cursor()
+    today_str = now_samara().strftime("%Y-%m-%d")
     c.execute("""SELECT AVG(level), COUNT(*) FROM hunger_log
-                 WHERE uid=? AND date(datetime)=date('now')""", (uid,))
+                 WHERE uid=? AND date(datetime)=?""", (uid, today_str))
     row = c.fetchone()
     conn.close()
     avg_l = row[0] or 0
@@ -8299,9 +8303,10 @@ def build_hunger_menu(uid):
 def build_hunger_stats(uid):
     init_hunger_table()
     conn = get_db(); c = conn.cursor()
+    week_ago = (now_samara() - timedelta(days=7)).strftime("%Y-%m-%d")
     c.execute("""SELECT date(datetime) as d, AVG(level) as avg_l, COUNT(*) as cnt
-                 FROM hunger_log WHERE uid=? AND date(datetime)>=date('now','-7 days')
-                 GROUP BY d ORDER BY d""", (uid,))
+                 FROM hunger_log WHERE uid=? AND date(datetime)>=?
+                 GROUP BY d ORDER BY d""", (uid, week_ago))
     rows = c.fetchall()
     conn.close()
     if not rows:
@@ -9935,9 +9940,10 @@ def build_best_day_stats(uid):
     # Ккал по дням недели
     conn = sqlite3.connect(DB_PATH)
     try:
+        days_90_ago = (now_samara() - timedelta(days=90)).strftime("%Y-%m-%d")
         rows = conn.execute(
-            "SELECT date, SUM(kcal) FROM food_diary WHERE user_id=? AND date >= date('now','-90 days') GROUP BY date",
-            (uid,)).fetchall()
+            "SELECT date, SUM(kcal) FROM food_diary WHERE user_id=? AND date >= ? GROUP BY date",
+            (uid, days_90_ago)).fetchall()
     except Exception:
         rows = []
     conn.close()
@@ -12554,21 +12560,26 @@ def cmd_steps(message):
 
 @bot.message_handler(commands=['water', 'voda', 'вода', 'воды', 'пить'])
 def cmd_water(message):
-    """Быстрая команда /water 3"""
+    """Быстрая команда /water 250 (мл) или /water 3 (стакана = 3×250 мл)"""
     cid = message.chat.id
     parts = message.text.strip().split()
     if len(parts) >= 2:
         try:
-            g = int(parts[1])
-            assert 0 < g <= 20
-            add_water(cid, g)
-            total = get_water_today(cid)
-            bot.send_message(cid, f"💧 +{g} стак. Сегодня: *{total}/8*", parse_mode="Markdown", reply_markup=main_menu(cid))
+            val = int(parts[1])
+            assert 0 < val <= 10000
+            # Если число маленькое — считаем стаканами (1 стакан = 250 мл)
+            ml = val if val >= 50 else val * 250
+            add_water_ml(cid, ml)
+            total_ml = get_water_ml_today(cid)
+            goal_ml = get_water_goal_ml(cid)
+            pct = min(100, int(total_ml / goal_ml * 100)) if goal_ml else 0
+            bot.send_message(cid, f"💧 +{ml} мл\nСегодня: *{total_ml}/{goal_ml} мл* ({pct}%)",
+                             parse_mode="Markdown", reply_markup=main_menu(cid))
         except Exception:
-            bot.send_message(cid, "❌ Пример: `/water 3`", parse_mode="Markdown")
+            bot.send_message(cid, "❌ Пример: `/water 250` (мл) или `/water 2` (стакана)", parse_mode="Markdown")
     else:
         set_state(cid, "waiting_water")
-        bot.send_message(cid, "💧 Сколько стаканов?", reply_markup=cancel_menu())
+        bot.send_message(cid, "💧 Сколько мл? (или стаканов — числа до 20 считаем стаканами)", reply_markup=cancel_menu())
 
 @bot.message_handler(commands=['backup', 'бэкап', 'резерв', 'экспорт'])
 def cmd_backup(message):
@@ -15238,22 +15249,22 @@ def _router_inner(message, cid, text):
 
     if state == "waiting_water":
         try:
-            g=int(text); assert 0<g<=20
-            prev_total=get_water_today(cid)
-            add_water(cid,g); set_state(cid,"idle")
-            total=get_water_today(cid)
-            ml=total*250
-            bar="💧"*min(total,8)+"⬜"*max(0,8-total)
-            if total>=8:
-                v="✅ Норма выполнена!"
-            else:
-                v=f"Ещё {8-total} стак. до нормы"
-            msg = f"💧 *+{g} стакан(а) воды*\n\nСегодня: *{total}/8* стаканов ({ml}мл)\n{bar}\n{v}"
-            if total >= 8 and prev_total < 8:
-                msg += "\n\n🎉 *Норма воды выполнена!* Отлично поработал!"
+            val = int(text); assert 0 < val <= 10000
+            # Если число маленькое — считаем стаканами (1 стакан = 250 мл)
+            ml = val if val >= 50 else val * 250
+            add_water_ml(cid, ml); set_state(cid, "idle")
+            total_ml = get_water_ml_today(cid)
+            goal_ml = get_water_goal_ml(cid)
+            pct = min(100, int(total_ml / goal_ml * 100)) if goal_ml else 0
+            filled = int(pct / 100 * 10)
+            bar = "💧" * filled + "⬜" * (10 - filled)
+            v = "✅ Норма выполнена!" if total_ml >= goal_ml else f"Ещё {goal_ml - total_ml} мл до нормы"
+            msg = f"💧 *+{ml} мл воды*\n\nСегодня: *{total_ml}/{goal_ml} мл* ({pct}%)\n{bar}\n{v}"
+            if total_ml >= goal_ml and total_ml - ml < goal_ml:
+                msg += "\n\n🎉 *Норма воды выполнена!* Отлично!"
             bot.send_message(cid, msg, parse_mode="Markdown", reply_markup=main_menu(cid))
         except Exception:
-            bot.send_message(cid,"Введи число стаканов (1-8)")
+            bot.send_message(cid, "Введи количество мл (например 250) или стаканов (1-20)")
         return
 
     # (waiting_gi_product removed — handled by waiting_gi_query)
