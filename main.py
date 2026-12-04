@@ -1230,6 +1230,13 @@ def init_db():
         user_id INTEGER PRIMARY KEY,
         auto_backup INTEGER DEFAULT 0)''')
 
+    # ── Миграция: привести дату шагов к формату YYYY-MM-DD ──────
+    # Старые записи хранились как "YYYY-MM-DD HH:MM", ищем их по наличию пробела
+    try:
+        c.execute("UPDATE steps SET date=substr(date,1,10) WHERE length(date) > 10")
+    except Exception:
+        pass
+
     conn.commit(); conn.close()
 
 _profile_cache = {}  # {uid: (profile_dict, timestamp)}
@@ -1320,9 +1327,17 @@ def get_weights_last_n_days(uid, days=14):
     return rows
 
 def add_steps(uid, s):
+    """Сохраняет шаги. Если запись за сегодня уже есть — обновляет."""
+    today = now_samara().strftime("%Y-%m-%d")
     conn = sqlite3.connect(DB_PATH)
-    conn.execute("INSERT INTO steps (user_id,step_count,date) VALUES (?,?,?)",
-                 (uid, s, now_samara().strftime("%Y-%m-%d %H:%M")))
+    existing = conn.execute(
+        "SELECT id FROM steps WHERE user_id=? AND date=? ORDER BY id DESC LIMIT 1",
+        (uid, today)).fetchone()
+    if existing:
+        conn.execute("UPDATE steps SET step_count=? WHERE id=?", (s, existing[0]))
+    else:
+        conn.execute("INSERT INTO steps (user_id,step_count,date) VALUES (?,?,?)",
+                     (uid, s, today))
     conn.commit(); conn.close()
 
 def get_steps(uid, limit=14):
@@ -4492,11 +4507,13 @@ def build_daily_goals_pct(uid):
         kcal_r = conn.execute(
             "SELECT SUM(kcal) FROM food_diary WHERE user_id=? AND date=?", (uid, d)).fetchone()
         water_r = conn.execute(
-            "SELECT ml FROM water_ml_log WHERE user_id=? AND date=?", (uid, d)).fetchone()
+            "SELECT SUM(ml) FROM water_ml_log WHERE user_id=? AND date=?", (uid, d)).fetchone()
 
         steps = steps_r[0] if steps_r else 0
         kcal  = kcal_r[0]  if kcal_r and kcal_r[0] else 0
-        water = water_r[0] if water_r and water_r[0] else 0
+        water_ml_day = water_r[0] if water_r and water_r[0] else 0
+        # Пересчитываем в стаканы для совместимости с goal_water (8 стаканов = 2000 мл)
+        water = water_ml_day / 250
 
         s_pct = min(100, round(steps / goal_steps * 100)) if goal_steps else 0
         k_pct = min(100, round(kcal  / goal_kcal  * 100)) if goal_kcal  else 0
