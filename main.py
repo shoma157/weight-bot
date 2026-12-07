@@ -1021,7 +1021,8 @@ def init_db():
         PRIMARY KEY (user_id, name))''')
     c.execute('''CREATE TABLE IF NOT EXISTS sleep_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
-        date TEXT, hours REAL)''')
+        date TEXT, hours REAL,
+        UNIQUE(user_id, date))''')
     c.execute('''CREATE TABLE IF NOT EXISTS caffeine_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
         date TEXT, source TEXT, mg INTEGER)''')
@@ -1382,10 +1383,17 @@ def get_last_workout(uid):
 # ─────────────────────────────────────────
 
 def log_sleep(uid, sleep_time, wake_time, duration, quality):
+    today = now_samara().strftime("%Y-%m-%d")
     conn = sqlite3.connect(DB_PATH)
+    # Пишем в основную таблицу sleep
     conn.execute(
         "INSERT INTO sleep (user_id,sleep_time,wake_time,duration_hours,quality,date) VALUES (?,?,?,?,?,?)",
-        (uid, sleep_time, wake_time, duration, quality, now_samara().strftime("%Y-%m-%d"))
+        (uid, sleep_time, wake_time, duration, quality, today)
+    )
+    # Дублируем в sleep_log для совместимости (только часы)
+    conn.execute(
+        "INSERT OR REPLACE INTO sleep_log (user_id, date, hours) VALUES (?,?,?)",
+        (uid, today, duration)
     )
     conn.commit(); conn.close()
 
@@ -4994,7 +5002,7 @@ def build_templates_menu(uid):
 #  СВОДКА ЗА СЕГОДНЯ (/summary)
 # ══════════════════════════════════════════════════════
 def build_today_summary(uid):
-    today = now_samara().date().strftime("%Y-%m-%d")
+    today = now_samara().strftime("%Y-%m-%d")
     conn = sqlite3.connect(DB_PATH)
 
     # Вес
@@ -5008,12 +5016,9 @@ def build_today_summary(uid):
     k_row = conn.execute(
         "SELECT SUM(kcal), COUNT(*) FROM food_diary WHERE user_id=? AND date=?",
         (uid, today)).fetchone()
-    # Вода (мл)
-    wt_row = conn.execute(
-        "SELECT SUM(ml) FROM water_ml_log WHERE user_id=? AND date=?", (uid, today)).fetchone()
-    # Сон
+    # Сон — читаем из основной таблицы sleep (туда пишет log_sleep)
     sl_row = conn.execute(
-        "SELECT hours FROM sleep_log WHERE user_id=? AND date=? ORDER BY id DESC LIMIT 1",
+        "SELECT duration_hours FROM sleep WHERE user_id=? AND date=? ORDER BY id DESC LIMIT 1",
         (uid, today)).fetchone()
     # Кофеин
     cf_row = conn.execute(
@@ -5029,7 +5034,8 @@ def build_today_summary(uid):
     steps   = s_row[0] if s_row else 0
     kcal    = int(k_row[0]) if k_row and k_row[0] else 0
     meals   = k_row[1] if k_row else 0
-    water_ml = int(wt_row[0]) if wt_row and wt_row[0] else 0
+    # Вода с учётом коэффициентов гидратации (кофе/чай/молоко считаются иначе)
+    water_ml = get_water_ml_today(uid)
     sleep_h = sl_row[0] if sl_row else None
     caffeine= int(cf_row[0]) if cf_row and cf_row[0] else 0
 
