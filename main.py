@@ -1118,6 +1118,13 @@ def init_db():
 
     # Добавляем недостающие колонки в таблицы которые могли быть созданы со старой схемой
     _missing_cols = [
+        # user_profile — новые поля
+        ("user_profile", "lang TEXT DEFAULT 'ru'"),
+        ("user_profile", "water_reminder_hours INTEGER DEFAULT 0"),
+        ("user_profile", "birthdate TEXT DEFAULT ''"),
+        ("user_profile", "resting_hr INTEGER DEFAULT 60"),
+        ("user_profile", "water_norm INTEGER DEFAULT 2000"),
+        # mood_log
         ("mood_log", "uid INTEGER"),
         ("mood_log", "user_id INTEGER"),
         ("mood_log", "energy INTEGER DEFAULT 0"),
