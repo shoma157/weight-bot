@@ -1825,6 +1825,9 @@ def build_inbody_history_text(uid):
     return "\n".join(lines)
 
 def set_state(uid, state, extra=""):
+    import json as _json
+    if isinstance(extra, (dict, list)):
+        extra = _json.dumps(extra, ensure_ascii=False)
     conn = sqlite3.connect(DB_PATH)
     conn.execute("INSERT INTO user_state (user_id,state,extra) VALUES (?,?,?) "
                  "ON CONFLICT(user_id) DO UPDATE SET state=excluded.state, extra=excluded.extra",
@@ -1832,10 +1835,19 @@ def set_state(uid, state, extra=""):
     conn.commit(); conn.close()
 
 def get_state(uid):
+    import json as _json
     conn = sqlite3.connect(DB_PATH)
     row = conn.execute("SELECT state,extra FROM user_state WHERE user_id=?", (uid,)).fetchone()
     conn.close()
-    return (row[0], row[1]) if row else ("idle", "")
+    if not row:
+        return ("idle", "")
+    state_val, extra_val = row[0], row[1]
+    if extra_val and extra_val.startswith(("{", "[")):
+        try:
+            extra_val = _json.loads(extra_val)
+        except Exception:
+            pass
+    return (state_val, extra_val)
 
 # ─────────────────────────────────────────
 #  РАСЧЁТ ПЛАНА
@@ -13828,7 +13840,8 @@ def _handle_callback_inner(call, cid, data):
 
     # ── Task #65: сохранение тренировки ──
     elif data == "workout_save":
-        extra_data = get_state(cid)[1] or {}
+        _extra_raw = get_state(cid)[1]
+        extra_data = _extra_raw if isinstance(_extra_raw, dict) else {}
         exercises = extra_data.get("exercises", [])
         if exercises:
             save_parsed_workout(cid, exercises)
@@ -13909,7 +13922,8 @@ def _handle_callback_inner(call, cid, data):
 
     elif data.startswith("snote_energy:"):
         energy = int(data.split(":")[1])
-        extra_data = get_state(cid)[1] or {}
+        _extra_raw = get_state(cid)[1]
+        extra_data = _extra_raw if isinstance(_extra_raw, dict) else {}
         mood = extra_data.get("mood", 3)
         save_session_note(cid, mood, energy)
         add_xp(cid, 5)
@@ -15394,8 +15408,11 @@ def _router_inner(message, cid, text):
         return
 
     if state == "waiting_blood_value":
-        extra_data = get_state(cid)[1] or {}
-        marker_key = extra_data.get("marker", "")
+        _extra_raw = get_state(cid)[1]
+        if isinstance(_extra_raw, dict):
+            marker_key = _extra_raw.get("marker", "")
+        else:
+            marker_key = _extra_raw or ""
         try:
             value = float(text.replace(",", ".").strip())
             log_blood_test(cid, marker_key, value)
