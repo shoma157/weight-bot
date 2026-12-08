@@ -1258,20 +1258,20 @@ def get_profile(uid):
         if now_ts - ts < _CACHE_TTL:
             return cached
     conn = sqlite3.connect(DB_PATH)
-    row = conn.execute("SELECT * FROM user_profile WHERE user_id=?", (uid,)).fetchone()
+    cur = conn.execute("SELECT * FROM user_profile WHERE user_id=?", (uid,))
+    row = cur.fetchone()
+    if not row:
+        conn.close()
+        return None
+    # Используем cursor.description — работает с любым набором колонок, в т.ч. добавленными ALTER TABLE
+    keys = [col[0] for col in cur.description]
     conn.close()
-    if not row: return None
-    keys = ["user_id","current_weight","target_weight","height","age",
-            "gym_days","workout_pref","deadline_weeks","is_sick","sick_since",
-            "fatigue","last_workout_date","next_workout_override",
-            "reminders_enabled","cheatmeal_used","cheatmeal_week","is_driver","home_workouts",
-            "health_conditions","drying_mode","drying_weeks","drying_start"]
     d = dict(zip(keys, row))
     # Приводим типы
     for k in ("is_sick","fatigue","reminders_enabled","cheatmeal_used","is_driver","home_workouts","drying_mode"):
-        d[k] = int(d[k]) if d[k] else 0
+        d[k] = int(d[k]) if d.get(k) else 0
     d["health_conditions"] = d.get("health_conditions") or ""
-    _profile_cache[uid] = (d, __import__("time").time())
+    _profile_cache[uid] = (d, _time.time())
     return d
 
 def save_profile(uid, **kw):
@@ -1562,9 +1562,9 @@ def check_and_unlock(uid):
         ("lose_5kg",      len(wd) >= 2 and (wd[0][0] - wd[-1][0]) >= 5),
         ("lose_10kg",     len(wd) >= 2 and (wd[0][0] - wd[-1][0]) >= 10),
         ("lose_half",     len(wd) >= 2 and profile.get("target_weight") and
-                          (wd[0][0] - wd[-1][0]) >= (wd[0][0] - profile["target_weight"]) * 0.5),
+                          (wd[0][0] - wd[-1][0]) >= (wd[0][0] - profile.get("target_weight")) * 0.5),
         ("goal_reached",  len(wd) >= 1 and profile.get("target_weight") and
-                          wd[-1][0] <= profile["target_weight"]),
+                          wd[-1][0] <= profile.get("target_weight")),
         ("streak_7",      current >= 7),
         ("streak_30",     current >= 30),
         ("streak_100",    current >= 100),
@@ -5507,9 +5507,14 @@ def get_water_goal_ml(uid):
     """Норма воды по весу: 35 мл/кг. Мин 1800, макс 4000."""
     profile = get_profile(uid)
     if profile:
+        # Сначала смотрим на явно заданную норму
+        water_norm = profile.get("water_norm")
+        if water_norm and int(water_norm) > 0:
+            return int(water_norm)
         w = float(profile.get("current_weight") or 0)
         if w > 0:
-            return max(1800, min(4000, int(w * 35 / 100 + 0.5) * 100))
+            # 35 мл/кг, округляем до 100 мл
+            return max(1800, min(4000, round(w * 35 / 100) * 100))
     return 2500
 
 def get_favorite_drinks(uid, limit=3):
@@ -12057,7 +12062,7 @@ def handle_onboarding(cid, state, text, extra):
     if plan['weeks_needed'] > (profile.get('deadline_weeks') or 12):
         msg += f"\n⚠️ Разница со сроком: добавь +1 день в зале.\n"
     bot.send_message(cid, msg, parse_mode="Markdown", reply_markup=main_menu(cid))
-    if not get_weights(cid):
+    if not get_weights(cid) and profile.get("current_weight"):
         add_weight(cid, profile["current_weight"])
     return True
 
@@ -17133,7 +17138,7 @@ def _router_inner(message, cid, text):
         if not wd:
             bot.send_message(cid,"История пуста. Внеси вес кнопкой «⚖️ Внести вес»"); return
         lines=[f"• {d[:10]}: *{w} кг*" for w,d in wd]
-        target=profile["target_weight"] if profile else 92.0
+        target=float(profile.get("target_weight") or wd[-1][0]) if profile else wd[-1][0]
         loss=round(wd[0][0]-wd[-1][0],2); remain=round(wd[-1][0]-target,1)
         pct=round((wd[0][0]-wd[-1][0])/(wd[0][0]-target)*100,1) if wd[0][0]!=target else 100.0
         sick_note="\n\n🤒 *Режим болезни — похудение приостановлено.*" if profile and profile.get("is_sick") else ""
@@ -17629,8 +17634,8 @@ def _router_inner(message, cid, text):
         if not profile:
             bot.send_message(cid,"Профиль не настроен. Нажми *⚙️ Изменить профиль*",parse_mode="Markdown"); return
         plan=get_user_plan(cid, profile); wd=get_weights(cid)
-        curr_w=wd[-1][0] if wd else profile["current_weight"]
-        loss=round(profile["current_weight"]-curr_w,1)
+        curr_w=wd[-1][0] if wd else float(profile.get("current_weight") or 0)
+        loss=round(float(profile.get("current_weight") or curr_w)-curr_w,1)
         fatigue=int(profile.get("fatigue") or 0)
         fat_label={0:"—",1:"😊 Отлично",2:"✅ Хорошо",3:"🟡 Умеренная",
                    4:"🔴 Высокая",5:"😵 Очень высокая"}.get(fatigue,"—")
